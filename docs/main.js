@@ -126,6 +126,7 @@ const I18N = {
   zh: {
     "nav.themes": "阅读主题",
     "nav.workbench": "文档工作台",
+    "nav.guide": "上手教程",
     "nav.engines": "模型与缓存",
     "nav.download": "下载",
     "nav.faq": "常见问题",
@@ -189,6 +190,21 @@ const I18N = {
     "engines.rowLocal": "兼容 OpenAI 接口的本地推理服务",
     "engines.rowCache": "本地 SQLite 缓存与令牌桶限流器",
     "engines.rowBabel": "PDF 原版面还原翻译引擎",
+    "guide.title": "五分钟上手：从安装到导出双语成品。",
+    "guide.intro": "无需复杂命令行配置。下载安装、接好你的云端账号或本地模型，拖入文档即可开始无痛双语精读。",
+    "guide.s1Title": "安装桌面端并挑选版本",
+    "guide.s1Body": "Windows 推荐直接安装 150.6 MB 完整版（.exe），已内置 PDF 保版面引擎 BabelDOC；仅翻译 Office 与 Markdown 可选 9.21 MB 轻量版（.msi）。",
+    "guide.s1Tip": "macOS 用户可直接克隆源码，通过 Rustup 与 npm run tauri build 构建原生安装包。",
+    "guide.s2Title": "连接云端模型或本地 Ollama",
+    "guide.s2Body": "打开左下角设置，一键点击 Sign in with ChatGPT 完成 OAuth 授权，或填写 OpenAI / Gemini 密钥；追求完全离线隐私时，直接填入本地 Ollama 端点（http://localhost:11434/v1）。",
+    "guide.s2Tip": "点击「测试连接」看到绿色状态即可，密钥全程保存在系统原生 keyring 中。",
+    "guide.s3Title": "拖入文档，断点续译不丢进度",
+    "guide.s3Body": "将 PDF、DOCX、PPTX 或 Markdown 文件拖入工作台，选好目标语言后点击开始翻译。每译完一段就会实时写入本地 SQLite，断网或关闭软件后再次打开自动续传。",
+    "guide.s3Tip": "第一次打开可先点击「体验示例文档」，零配置试用全套双语界面。",
+    "guide.s4Title": "零消耗切换版面、主题与导出",
+    "guide.s4Body": "翻译完成后，在工具栏任意切换仅译文、左右对照、上下对照与交替分页，或一键互换原文与译文顺序，确认预览无误后直接导出。所有重排由 Rust 本地完成，0 额外 Token。",
+    "guide.s4TipPrefix": "随时按下",
+    "guide.s4TipSuffix": "可呼出命令面板，快速切换主题或检索历史译文。",
     "download.title": "下载桌面安装包，或从源码构建。",
     "download.intro":
       "提供开箱即用的 Windows 安装包（通过 GitHub Releases 分发），macOS 与开发者可直接拉取源码本地运行或打包。",
@@ -229,6 +245,7 @@ const I18N = {
   en: {
     "nav.themes": "Themes",
     "nav.workbench": "Workbench",
+    "nav.guide": "Tutorial",
     "nav.engines": "Engines & Cache",
     "nav.download": "Download",
     "nav.faq": "FAQ",
@@ -292,6 +309,21 @@ const I18N = {
     "engines.rowLocal": "OpenAI-compatible local inference servers",
     "engines.rowCache": "Local SQLite cache and token-bucket limiter",
     "engines.rowBabel": "Layout-preserving PDF translation engine",
+    "guide.title": "Up and running in five minutes.",
+    "guide.intro": "No complex terminal setup. Install the desktop app, pick a cloud account or local model, drop a document, and export any bilingual layout.",
+    "guide.s1Title": "Install the desktop package",
+    "guide.s1Body": "On Windows, choose the 150.6 MB full Setup (.exe) with bundled BabelDOC for complex PDFs, or the 9.21 MB MSI installer for Office and Markdown workflows.",
+    "guide.s1Tip": "On macOS, clone the repo and run npm run tauri build with Rustup and Xcode CLI tools.",
+    "guide.s2Title": "Connect a cloud account or local Ollama",
+    "guide.s2Body": "Open Settings to sign in via ChatGPT OAuth, enter an OpenAI or Gemini API key, or point to a local Ollama endpoint (http://localhost:11434/v1) for 100% offline privacy.",
+    "guide.s2Tip": "Click Test Connection to verify. Credentials stay strictly inside your OS keyring.",
+    "guide.s3Title": "Drop a file and resume anytime",
+    "guide.s3Body": "Drag any PDF, DOCX, PPTX, or Markdown file into the workbench and start translating. Every segment is persisted in local SQLite so interrupted jobs resume instantly.",
+    "guide.s3Tip": "First time opening Folio? Click the built-in demo document to explore layouts with zero setup.",
+    "guide.s4Title": "Switch layouts, themes, and export",
+    "guide.s4Body": "Toggle between Translated Only, Side-by-Side, Top-and-Bottom, or Alternating Pages, swap source/target order, and export locally in Rust with zero extra tokens.",
+    "guide.s4TipPrefix": "Press",
+    "guide.s4TipSuffix": "anytime to open the Command Palette for themes, history, and settings.",
     "download.title": "Download the desktop app or build from source.",
     "download.intro":
       "Windows installers are distributed via GitHub Releases. macOS users and contributors can run or bundle directly from source.",
@@ -544,7 +576,7 @@ function wireReleaseLinks() {
 }
 
 function initScrollSpy() {
-  const sections = ["themes", "workbench", "engines", "download", "faq"]
+  const sections = ["themes", "workbench", "engines", "guide", "download", "faq"]
     .map((id) => document.getElementById(id))
     .filter(Boolean);
   if (!("IntersectionObserver" in window) || sections.length === 0) return;

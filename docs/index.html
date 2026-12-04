@@ -36,7 +36,7 @@
           <ul class="nav-links">
             <li><a href="#themes" data-nav-link="themes" data-i18n="nav.themes">阅读主题</a></li>
             <li><a href="#workbench" data-nav-link="workbench" data-i18n="nav.workbench">文档工作台</a></li>
-            <li><a href="#engines" data-nav-link="engines" data-i18n="nav.engines">模型与缓存</a></li>
+            <li><a href="#guide" data-nav-link="guide" data-i18n="nav.guide">上手教程</a></li>
             <li><a href="#download" data-nav-link="download" data-i18n="nav.download">下载</a></li>
             <li><a href="#faq" data-nav-link="faq" data-i18n="nav.faq">常见问题</a></li>
           </ul>
@@ -73,6 +73,7 @@
       <ul class="mobile-drawer__list">
         <li><a href="#themes" data-drawer-link data-i18n="nav.themes">阅读主题</a></li>
         <li><a href="#workbench" data-drawer-link data-i18n="nav.workbench">文档工作台</a></li>
+        <li><a href="#guide" data-drawer-link data-i18n="nav.guide">上手教程</a></li>
         <li><a href="#engines" data-drawer-link data-i18n="nav.engines">模型与缓存</a></li>
         <li><a href="#download" data-drawer-link data-i18n="nav.download">下载</a></li>
         <li><a href="#faq" data-drawer-link data-i18n="nav.faq">常见问题</a></li>
@@ -315,6 +316,76 @@
         </div>
       </section>
 
+      <!-- ==================== GETTING STARTED TUTORIAL ==================== -->
+      <section class="section" id="guide" aria-labelledby="guide-heading">
+        <div class="container">
+          <div class="section__copy">
+            <h2 id="guide-heading" data-i18n="guide.title">
+              五分钟上手：从安装到导出双语成品。
+            </h2>
+            <p data-i18n="guide.intro">
+              无需复杂命令行配置。下载安装、接好你的云端账号或本地模型，拖入文档即可开始无痛双语精读。
+            </p>
+          </div>
+
+          <div class="guide-grid">
+            <article class="step-card">
+              <div class="step-card__head">
+                <h3 data-i18n="guide.s1Title">安装桌面端并挑选版本</h3>
+                <span class="step-card__num">01 / 04</span>
+              </div>
+              <p data-i18n="guide.s1Body">
+                Windows 推荐直接安装 150.6 MB 完整版（.exe），已内置 PDF 保版面引擎 BabelDOC；仅翻译 Office 与 Markdown 可选 9.21 MB 轻量版（.msi）。
+              </p>
+              <div class="step-card__tip" data-i18n="guide.s1Tip">
+                macOS 用户可直接克隆源码，通过 Rustup 与 npm run tauri build 构建原生安装包。
+              </div>
+            </article>
+
+            <article class="step-card">
+              <div class="step-card__head">
+                <h3 data-i18n="guide.s2Title">连接云端模型或本地 Ollama</h3>
+                <span class="step-card__num">02 / 04</span>
+              </div>
+              <p data-i18n="guide.s2Body">
+                打开左下角设置，一键点击 Sign in with ChatGPT 完成 OAuth 授权，或填写 OpenAI / Gemini 密钥；追求完全离线隐私时，直接填入本地 Ollama 端点（http://localhost:11434/v1）。
+              </p>
+              <div class="step-card__tip" data-i18n="guide.s2Tip">
+                点击「测试连接」看到绿色状态即可，密钥全程保存在系统原生 keyring 中。
+              </div>
+            </article>
+
+            <article class="step-card">
+              <div class="step-card__head">
+                <h3 data-i18n="guide.s3Title">拖入文档，断点续译不丢进度</h3>
+                <span class="step-card__num">03 / 04</span>
+              </div>
+              <p data-i18n="guide.s3Body">
+                将 PDF、DOCX、PPTX 或 Markdown 文件拖入工作台，选好目标语言后点击开始翻译。每译完一段就会实时写入本地 SQLite，断网或关闭软件后再次打开自动续传。
+              </p>
+              <div class="step-card__tip" data-i18n="guide.s3Tip">
+                第一次打开可先点击「体验示例文档」，零配置试用全套双语界面。
+              </div>
+            </article>
+
+            <article class="step-card">
+              <div class="step-card__head">
+                <h3 data-i18n="guide.s4Title">零消耗切换版面、主题与导出</h3>
+                <span class="step-card__num">04 / 04</span>
+              </div>
+              <p data-i18n="guide.s4Body">
+                翻译完成后，在工具栏任意切换仅译文、左右对照、上下对照与交替分页，或一键互换原文与译文顺序，确认预览无误后直接导出。所有重排由 Rust 本地完成，0 额外 Token。
+              </p>
+              <div class="step-card__tip">
+                <span data-i18n="guide.s4TipPrefix">随时按下</span>
+                <kbd class="kbd">Ctrl + K</kbd>
+                <span data-i18n="guide.s4TipSuffix">可呼出命令面板，快速切换主题或检索历史译文。</span>
+              </div>
+            </article>
+          </div>
+        </div>
+      </section>
+
       <!-- ==================== DOWNLOAD & QUICK START ==================== -->
       <section class="section" id="download" aria-labelledby="download-heading">
         <div class="container section__grid">
@@ -469,6 +540,7 @@ npm run tauri dev    # Tauri v2 + Rust desktop</pre>
             <ul class="footer__list">
               <li><a href="#themes" data-i18n="nav.themes">阅读主题</a></li>
               <li><a href="#workbench" data-i18n="nav.workbench">文档工作台</a></li>
+              <li><a href="#guide" data-i18n="nav.guide">上手教程</a></li>
               <li><a href="#engines" data-i18n="nav.engines">模型与缓存</a></li>
               <li><a href="#download" data-i18n="nav.download">下载</a></li>
               <li><a href="#faq" data-i18n="nav.faq">常见问题</a></li>
