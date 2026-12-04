@@ -1,0 +1,1765 @@
+import { useEffect, useRef, useState } from "react";
+import * as Dialog from "@radix-ui/react-dialog";
+import * as Tabs from "@radix-ui/react-tabs";
+import * as Switch from "@radix-ui/react-switch";
+import {
+  Check,
+  CheckCircle2,
+  Copy,
+  Database,
+  Download,
+  Eye,
+  EyeOff,
+  ImagePlus,
+  Loader2,
+  LogIn,
+  LogOut,
+  Play,
+  RotateCcw,
+  ShieldCheck,
+  Sparkles,
+  Square,
+  Trash2,
+  X,
+} from "lucide-react";
+import type {
+  AppConfig,
+  CacheStats,
+  EngineEnvironmentStatus,
+  LocalLlmPresetId,
+  LocalLlmProgressEvent,
+  LocalLlmStatus,
+  ProviderHealth,
+  ProviderKind,
+  ReasoningEffort,
+  ServiceTier,
+} from "@/types/ipc";
+import {
+  clearTranslationCache,
+  deployLocalLlm,
+  detectEngines,
+  disconnectChatgptOAuth,
+  getCacheStats,
+  getLocalLlmStatus,
+  installBabeldoc,
+  saveAppConfig,
+  startChatgptOAuth,
+  stopLocalLlm,
+  subscribeLocalLlmEvents,
+  testProviderConnection,
+} from "@/lib/ipc";
+import { cn, formatBytes } from "@/lib/utils";
+import { THEME_OPTIONS, type AppTheme } from "@/lib/theme";
+import {
+  ACCENT_PRESETS,
+  BACKGROUND_PRESETS,
+  BG_FROST_LEVELS,
+  compressWallpaperFile,
+  FONT_PRESETS,
+  GLASS_OPACITY_LEVELS,
+  THEME_DEFAULT_APPEARANCE,
+  type AppearanceSettings,
+  type MotionLevel,
+} from "@/lib/appearance";
+import { Button, Input } from "@/components/ui/primitives";
+import { ProviderIcon } from "@/components/ui/ProviderIcon";
+
+const RATE_PRESETS = [
+  { id: "gentle", label: "温和", rpm: 30, conc: 2, interval: 1000 },
+  { id: "balanced", label: "标准", rpm: 60, conc: 4, interval: 450 },
+  { id: "fast", label: "极速", rpm: 120, conc: 6, interval: 150 },
+] as const;
+
+const PROVIDERS: { id: ProviderKind; label: string; tag?: string }[] = [
+  { id: "free_builtin", label: "免费内置 AI", tag: "免配置" },
+  { id: "chatgpt_oauth", label: "ChatGPT" },
+  { id: "gemini", label: "Gemini" },
+  { id: "openai", label: "OpenAI" },
+  { id: "custom_openai", label: "自定义 API" },
+  { id: "local_openai", label: "本地 LLM" },
+];
+
+const FREE_CHANNELS = [
+  {
+    id: "auto",
+    label: "免费 AI 大模型 · 智能兜底（推荐）",
+    desc: "优先调用免费免 Key LLM（语义自然流畅），限流时自动无缝回退 Edge / Google",
+  },
+  {
+    id: "llm",
+    label: "纯免费 AI 大模型（免 Key）",
+    desc: "始终使用公开免 Key LLM 进行上下文语境与学术术语翻译",
+  },
+  {
+    id: "edge",
+    label: "Edge 极速通道",
+    desc: "国内直连速度快，适合超长文档快速初翻",
+  },
+  {
+    id: "google",
+    label: "Google 免费通道",
+    desc: "多语种覆盖全面",
+  },
+] as const;
+
+const ONE_CLICK_LOCAL_MODELS: {
+  id: LocalLlmPresetId;
+  label: string;
+  tag: string;
+  desc: string;
+}[] = [
+  {
+    id: "qwen3.5-2b",
+    label: "Qwen3.5 2B",
+    tag: "推荐 · 约 1.3 GB",
+    desc: "最新轻量代 · 8G 内存普通电脑流畅跑",
+  },
+  {
+    id: "qwen3.5-4b",
+    label: "Qwen3.5 4B",
+    tag: "高质 · 约 2.5 GB",
+    desc: "最新主力代 · 16G 内存学术长句更精准",
+  },
+];
+
+const LOCAL_LLM_PRESETS = [
+  { label: "Qwen3.5 4B（最新轻量）", model: "qwen3.5:4b", baseUrl: "http://localhost:11434/v1" },
+  { label: "Qwen3.5 9B（最新主力）", model: "qwen3.5:9b", baseUrl: "http://localhost:11434/v1" },
+  { label: "Qwen4 35B-A3B（最新 MoE）", model: "qwen4:35b-a3b", baseUrl: "http://localhost:11434/v1" },
+  { label: "LM Studio 默认", model: "local-model", baseUrl: "http://localhost:1234/v1" },
+] as const;
+
+interface ModelChoice {
+  id: string;
+  tier: string;
+  tierTone: "fast" | "balanced" | "flagship" | "special";
+  desc: string;
+}
+
+const CHATGPT_MODELS: ModelChoice[] = [
+  { id: "gpt-6.2-astra", tier: "最新旗舰", tierTone: "flagship", desc: "GPT-6.2 最强推理与专业精翻" },
+  { id: "gpt-6.2-sol", tier: "最新主力", tierTone: "balanced", desc: "GPT-6.2 均衡高效 · 日常首选" },
+  { id: "gpt-6-luna", tier: "最新极速", tierTone: "fast", desc: "GPT-6 高并发低成本批量翻译" },
+];
+
+const OPENAI_MODELS: ModelChoice[] = [
+  { id: "gpt-6.2-astra", tier: "最新旗舰", tierTone: "flagship", desc: "GPT-6.2 最强精度与术语理解" },
+  { id: "gpt-6.2-sol", tier: "最新主力", tierTone: "balanced", desc: "GPT-6.2 速度与质量黄金平衡" },
+  { id: "gpt-6-luna", tier: "最新极速", tierTone: "fast", desc: "GPT-6 极速低成本初翻" },
+];
+
+const GEMINI_MODELS: ModelChoice[] = [
+  { id: "gemini-4-carbon", tier: "最新旗舰", tierTone: "flagship", desc: "Gemini 4 最强学术与文学精翻" },
+  { id: "gemini-4-neon", tier: "最新均衡", tierTone: "balanced", desc: "Gemini 4 均衡主力 · 推荐" },
+  { id: "gemini-4-hydrogen", tier: "最新极速", tierTone: "fast", desc: "Gemini 4 高速高性价比" },
+  { id: "gemini-3.8-flash", tier: "超快档", tierTone: "special", desc: "低延迟大批量文档翻译" },
+];
+
+const CUSTOM_API_PRESETS: {
+  label: string;
+  badge: "国内" | "海外";
+  baseUrl: string;
+  model: string;
+  models: ModelChoice[];
+}[] = [
+  {
+    label: "通义千问 · 百炼",
+    badge: "国内",
+    baseUrl: "https://dashscope.aliyuncs.com/compatible-mode/v1",
+    model: "qwen4-max",
+    models: [
+      { id: "qwen4-max", tier: "最新旗舰", tierTone: "flagship", desc: "Qwen4 原生多模态旗舰" },
+      { id: "qwen3.8-flash", tier: "最新极速", tierTone: "fast", desc: "Qwen3.8 高速 1M 上下文" },
+    ],
+  },
+  {
+    label: "DeepSeek",
+    badge: "国内",
+    baseUrl: "https://api.deepseek.com/v1",
+    model: "deepseek-flash",
+    models: [
+      { id: "deepseek-flash", tier: "最新主力", tierTone: "fast", desc: "DeepSeek-V4.1-Flash · 支持推理" },
+      { id: "deepseek-v4-pro", tier: "最新旗舰", tierTone: "flagship", desc: "DeepSeek-V4-Pro · 专业精翻" },
+    ],
+  },
+  {
+    label: "智谱 GLM",
+    badge: "国内",
+    baseUrl: "https://open.bigmodel.cn/api/paas/v4",
+    model: "glm-5.4",
+    models: [
+      { id: "glm-5.4", tier: "最新旗舰", tierTone: "flagship", desc: "GLM-5.4 原生深度推理旗舰" },
+      { id: "glm-5.3-flash", tier: "最新极速", tierTone: "fast", desc: "GLM-5.3 多模态高速低耗" },
+    ],
+  },
+  {
+    label: "Kimi",
+    badge: "国内",
+    baseUrl: "https://api.moonshot.cn/v1",
+    model: "kimi-k3.1-pro",
+    models: [
+      { id: "kimi-k3.1-pro", tier: "最新旗舰", tierTone: "flagship", desc: "Kimi K3.1 Pro · 深度思考" },
+      { id: "kimi-k3.1-pro-highspeed", tier: "最新极速", tierTone: "fast", desc: "K3.1 Pro 2–3x 高速通道" },
+    ],
+  },
+  {
+    label: "魔搭 ModelScope",
+    badge: "国内",
+    baseUrl: "https://api-inference.modelscope.cn/v1",
+    model: "Qwen/Qwen3.8-Max",
+    models: [
+      { id: "Qwen/Qwen3.8-Max", tier: "最新旗舰", tierTone: "flagship", desc: "Qwen3.8 旗舰推理" },
+      { id: "Qwen/Qwen3.8-Flash", tier: "最新极速", tierTone: "fast", desc: "Qwen3.8 高速通道" },
+    ],
+  },
+  {
+    label: "硅基流动",
+    badge: "国内",
+    baseUrl: "https://api.siliconflow.cn/v1",
+    model: "deepseek-ai/DeepSeek-V4.1-Flash",
+    models: [
+      { id: "deepseek-ai/DeepSeek-V4.1-Flash", tier: "最新主力", tierTone: "flagship", desc: "DeepSeek-V4.1 高速推理" },
+      { id: "Qwen/Qwen3.8-Flash", tier: "最新极速", tierTone: "fast", desc: "Qwen3.8 轻量高速" },
+    ],
+  },
+  {
+    label: "OpenRouter",
+    badge: "海外",
+    baseUrl: "https://openrouter.ai/api/v1",
+    model: "openai/gpt-6.2-astra",
+    models: [
+      { id: "openai/gpt-6.2-astra", tier: "GPT 最新", tierTone: "flagship", desc: "GPT-6.2 Astra 旗舰" },
+      { id: "google/gemini-4-carbon", tier: "Gemini 最新", tierTone: "balanced", desc: "Gemini 4 Carbon 旗舰" },
+    ],
+  },
+];
+
+const REASONING_EFFORT_OPTIONS: {
+  id: ReasoningEffort;
+  label: string;
+  sub: string;
+}[] = [
+  { id: "low", label: "Low", sub: "低 · 极速" },
+  { id: "medium", label: "Medium", sub: "中 · 推荐" },
+  { id: "high", label: "High", sub: "高 · 精翻" },
+  { id: "xhigh", label: "XHigh", sub: "极高 · 学术" },
+];
+
+const SERVICE_TIER_OPTIONS: {
+  id: ServiceTier;
+  label: string;
+  sub: string;
+}[] = [
+  { id: "standard", label: "Standard", sub: "标准" },
+  { id: "fast", label: "Fast", sub: "极速通道" },
+];
+
+function CodexTierSelector({
+  effort,
+  serviceTier,
+  showServiceTier = false,
+  onChangeEffort,
+  onChangeServiceTier,
+}: {
+  effort: ReasoningEffort;
+  serviceTier: ServiceTier;
+  showServiceTier?: boolean;
+  onChangeEffort: (v: ReasoningEffort) => void;
+  onChangeServiceTier: (v: ServiceTier) => void;
+}) {
+  return (
+    <div className="space-y-2.5 rounded-[var(--radius-card)] border border-rule bg-sheet/65 p-3">
+      <div>
+        <div className="mb-1.5 flex items-center justify-between text-[12.5px]">
+          <span className="font-semibold text-ink">推理思考档位（Codex 同款）</span>
+          <span className="font-mono text-[11.5px] font-semibold text-lapis uppercase">
+            {effort}
+          </span>
+        </div>
+        <div className="grid grid-cols-4 gap-1.5">
+          {REASONING_EFFORT_OPTIONS.map((opt) => {
+            const active = effort === opt.id;
+            return (
+              <button
+                key={opt.id}
+                type="button"
+                onClick={() => onChangeEffort(opt.id)}
+                className={cn(
+                  "flex flex-col items-center rounded-[var(--radius-control)] border py-1.5 text-center transition-colors cursor-pointer",
+                  active
+                    ? "border-lapis bg-lapis-tonal text-lapis-on-tonal font-semibold"
+                    : "border-rule bg-sheet/80 text-ink-secondary hover:border-rule-strong hover:text-ink"
+                )}
+              >
+                <span className="font-mono text-[12px] font-bold">{opt.label}</span>
+                <span className="text-[10px] opacity-80">{opt.sub}</span>
+              </button>
+            );
+          })}
+        </div>
+      </div>
+
+      {showServiceTier && (
+        <div className="flex items-center justify-between gap-3 border-t border-rule pt-2.5">
+          <div>
+            <div className="text-[12.5px] font-semibold text-ink">响应速度档位</div>
+            <div className="text-[11px] text-ink-muted">优先低延迟通道，不支持时自动回退标准</div>
+          </div>
+          <div className="inline-flex overflow-hidden rounded-[var(--radius-control)] border border-rule-strong bg-sheet/80 text-[12px]">
+            {SERVICE_TIER_OPTIONS.map((opt, idx) => {
+              const active = serviceTier === opt.id;
+              return (
+                <button
+                  key={opt.id}
+                  type="button"
+                  onClick={() => onChangeServiceTier(opt.id)}
+                  className={cn(
+                    "px-3 py-1 font-medium transition-colors cursor-pointer",
+                    idx > 0 && "border-l border-rule",
+                    active
+                      ? "bg-lapis-tonal text-lapis-on-tonal font-semibold"
+                      : "text-ink-secondary hover:bg-sheet"
+                  )}
+                >
+                  {opt.label} · {opt.sub}
+                </button>
+              );
+            })}
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}
+
+function ModelTierPicker({
+  models,
+  value,
+  onChange,
+  placeholder,
+  label = "选择模型与档位",
+}: {
+  models: ModelChoice[];
+  value: string;
+  onChange: (modelId: string) => void;
+  placeholder: string;
+  label?: string;
+}) {
+  const toneClass: Record<ModelChoice["tierTone"], string> = {
+    fast: "bg-verdigris-tint text-verdigris",
+    balanced: "bg-lapis-tint text-lapis",
+    flagship: "bg-ochre-tint text-ochre",
+    special: "bg-vermilion-tint text-vermilion",
+  };
+  return (
+    <div className="space-y-2">
+      <div className="flex items-center justify-between gap-2">
+        <label className="text-[13px] font-medium text-ink-secondary">{label}</label>
+        <span className="text-[11.5px] text-ink-muted">点选即生效，也可在下方手动填写</span>
+      </div>
+      <div className="grid grid-cols-2 gap-2">
+        {models.map((m) => {
+          const active = value.trim() === m.id;
+          return (
+            <button
+              key={m.id}
+              type="button"
+              onClick={() => onChange(m.id)}
+              className={cn(
+                "flex flex-col items-start rounded-[var(--radius-control)] border px-3 py-2 text-left transition-colors cursor-pointer",
+                active
+                  ? "border-lapis bg-lapis-tint/65"
+                  : "border-rule bg-sheet/75 hover:border-rule-strong hover:bg-sheet"
+              )}
+            >
+              <div className="flex w-full items-center justify-between gap-1.5">
+                <span className="truncate font-mono text-[12px] font-semibold text-ink">
+                  {m.id}
+                </span>
+                <span
+                  className={cn(
+                    "shrink-0 rounded-full px-1.5 py-0.5 text-[10px] font-semibold",
+                    toneClass[m.tierTone]
+                  )}
+                >
+                  {m.tier}
+                </span>
+              </div>
+              <span className="mt-0.5 truncate text-[11px] text-ink-muted">{m.desc}</span>
+            </button>
+          );
+        })}
+      </div>
+      <Input
+        value={value}
+        onChange={(e) => onChange(e.target.value)}
+        placeholder={`自定义模型名（如 ${placeholder}）`}
+      />
+    </div>
+  );
+}
+
+export function SettingsDialog({
+  open,
+  onOpenChange,
+  config,
+  onConfigSaved,
+  theme,
+  onThemeChange,
+  appearance,
+  onAppearanceChange,
+}: {
+  open: boolean;
+  onOpenChange: (open: boolean) => void;
+  config: AppConfig;
+  onConfigSaved: (next: AppConfig) => void;
+  theme: AppTheme;
+  onThemeChange: (next: AppTheme) => void;
+  appearance: AppearanceSettings;
+  onAppearanceChange: (next: AppearanceSettings) => void;
+}) {
+  const fileInputRef = useRef<HTMLInputElement | null>(null);
+  const [bgUploading, setBgUploading] = useState(false);
+  const [installingBabeldoc, setInstallingBabeldoc] = useState(false);
+  const [babeldocInstallError, setBabeldocInstallError] = useState<string | null>(null);
+  const [draft, setDraft] = useState<AppConfig>(config);
+  const [saving, setSaving] = useState(false);
+  const [oauthBusy, setOauthBusy] = useState(false);
+  const [testing, setTesting] = useState(false);
+  const [health, setHealth] = useState<ProviderHealth | null>(null);
+  const [engines, setEngines] = useState<EngineEnvironmentStatus | null>(null);
+  const [cacheStats, setCacheStats] = useState<CacheStats | null>(null);
+  const [clearingCache, setClearingCache] = useState(false);
+  const [cacheCleared, setCacheCleared] = useState(false);
+  const [copiedCmd, setCopiedCmd] = useState(false);
+  const [showGeminiKey, setShowGeminiKey] = useState(false);
+  const [showOpenaiKey, setShowOpenaiKey] = useState(false);
+  const [showCustomKey, setShowCustomKey] = useState(false);
+  const [selectedLocalPreset, setSelectedLocalPreset] = useState<LocalLlmPresetId>("qwen3.5-2b");
+  const [localLlmStatus, setLocalLlmStatus] = useState<LocalLlmStatus | null>(null);
+  const [deployingLocalLlm, setDeployingLocalLlm] = useState(false);
+  const [localLlmProgress, setLocalLlmProgress] = useState<LocalLlmProgressEvent | null>(null);
+  const [localLlmError, setLocalLlmError] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (!open) return;
+    setDraft(config);
+    setHealth(null);
+    setCacheCleared(false);
+    setShowGeminiKey(false);
+    setShowOpenaiKey(false);
+    setShowCustomKey(false);
+    setLocalLlmError(null);
+    void detectEngines().then(setEngines);
+    void getCacheStats().then(setCacheStats);
+    void getLocalLlmStatus().then(setLocalLlmStatus);
+    let unlisten: (() => void) | undefined;
+    void subscribeLocalLlmEvents((ev) => setLocalLlmProgress(ev)).then((fn) => {
+      unlisten = fn;
+    });
+    return () => unlisten?.();
+  }, [open, config]);
+
+  async function handleSave() {
+    setSaving(true);
+    try {
+      const saved = await saveAppConfig(draft);
+      onConfigSaved(saved);
+      onOpenChange(false);
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  async function handleChatgptLogin() {
+    setOauthBusy(true);
+    try {
+      const info = await startChatgptOAuth();
+      const updated = {
+        ...draft,
+        activeProvider: "chatgpt_oauth" as ProviderKind,
+        chatgptOAuth: info,
+      };
+      setDraft(updated);
+      onConfigSaved(updated);
+    } finally {
+      setOauthBusy(false);
+    }
+  }
+
+  async function handleChatgptLogout() {
+    setOauthBusy(true);
+    try {
+      await disconnectChatgptOAuth();
+      const updated = {
+        ...draft,
+        chatgptOAuth: { connected: false, statusMessage: "已断开连接" },
+      };
+      setDraft(updated);
+      onConfigSaved(updated);
+    } finally {
+      setOauthBusy(false);
+    }
+  }
+
+  async function handleTest() {
+    setTesting(true);
+    try {
+      await saveAppConfig(draft);
+      const res = await testProviderConnection(draft.activeProvider);
+      setHealth(res);
+    } finally {
+      setTesting(false);
+    }
+  }
+
+  async function handleClearCache() {
+    setClearingCache(true);
+    try {
+      await clearTranslationCache();
+      setCacheStats(await getCacheStats());
+      setCacheCleared(true);
+      window.setTimeout(() => setCacheCleared(false), 2200);
+    } finally {
+      setClearingCache(false);
+    }
+  }
+
+  async function handleDeployLocalLlm() {
+    setDeployingLocalLlm(true);
+    setLocalLlmError(null);
+    setLocalLlmProgress({
+      stage: "engine",
+      percent: 4,
+      downloadedBytes: 0,
+      totalBytes: 0,
+      message: "正在准备一键部署独立推理引擎与模型...",
+    });
+    try {
+      const status = await deployLocalLlm(selectedLocalPreset);
+      setLocalLlmStatus(status);
+      if (status.baseUrl && status.activeModelId) {
+        const nextConfig: AppConfig = {
+          ...draft,
+          activeProvider: "local_openai",
+          credentials: {
+            ...draft.credentials,
+            localBaseUrl: status.baseUrl,
+            localModel: status.activeModelId,
+          },
+        };
+        setDraft(nextConfig);
+        const saved = await saveAppConfig(nextConfig);
+        onConfigSaved(saved);
+      }
+    } catch (err) {
+      setLocalLlmError(err instanceof Error ? err.message : String(err));
+    } finally {
+      setDeployingLocalLlm(false);
+      setLocalLlmProgress(null);
+    }
+  }
+
+  async function handleStopLocalLlm() {
+    setDeployingLocalLlm(true);
+    try {
+      const status = await stopLocalLlm();
+      setLocalLlmStatus(status);
+    } finally {
+      setDeployingLocalLlm(false);
+    }
+  }
+
+  async function handleInstallBabeldoc() {
+    setInstallingBabeldoc(true);
+    setBabeldocInstallError(null);
+    try {
+      const status = await installBabeldoc();
+      setEngines(status);
+    } catch (err) {
+      setBabeldocInstallError(err instanceof Error ? err.message : String(err));
+    } finally {
+      setInstallingBabeldoc(false);
+    }
+  }
+
+  async function handleCopyInstallCmd() {
+    const cmd = engines?.hint ?? "uv tool install babeldoc";
+    await navigator.clipboard.writeText(cmd);
+    setCopiedCmd(true);
+    window.setTimeout(() => setCopiedCmd(false), 1800);
+  }
+
+  async function handleWallpaperSelected(e: React.ChangeEvent<HTMLInputElement>) {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    setBgUploading(true);
+    try {
+      const dataUrl = await compressWallpaperFile(file);
+      onAppearanceChange({
+        ...appearance,
+        customBgImage: dataUrl,
+      });
+    } finally {
+      setBgUploading(false);
+      e.target.value = "";
+    }
+  }
+
+  return (
+    <Dialog.Root open={open} onOpenChange={onOpenChange}>
+      <Dialog.Portal>
+        <Dialog.Overlay className="motion-overlay fixed inset-0 z-40 bg-black/22 backdrop-blur-[6px]" />
+        <div className="pointer-events-none fixed inset-0 z-50 flex items-center justify-center p-4 sm:p-6">
+          <Dialog.Content className="motion-dialog acrylic-modal pointer-events-auto max-h-[86vh] w-full max-w-[580px] overflow-y-auto rounded-[var(--radius-shell)] p-6 focus:outline-none">
+          <div className="flex items-start justify-between pb-4">
+            <div>
+              <Dialog.Title className="font-editorial text-[22px] font-semibold text-ink">
+                设置与个性外观
+              </Dialog.Title>
+              <Dialog.Description className="mt-0.5 text-[13px] text-ink-muted">
+                配置 AI 连接、自定义 API、液态玻璃背景材质、圆角动效与本地缓存。
+              </Dialog.Description>
+            </div>
+            <Dialog.Close asChild>
+              <Button variant="ghost" size="icon">
+                <X className="h-4 w-4" strokeWidth={1.6} />
+              </Button>
+            </Dialog.Close>
+          </div>
+
+          <Tabs.Root defaultValue="provider">
+            <Tabs.List className="mb-5 grid grid-cols-3 gap-1 rounded-full border border-rule bg-linen p-1">
+              <Tabs.Trigger
+                value="provider"
+                className="rounded-full py-1.5 text-[13px] font-medium text-ink-secondary transition-[background-color,color,box-shadow] data-[state=active]:bg-sheet data-[state=active]:font-semibold data-[state=active]:text-lapis data-[state=active]:shadow-xs cursor-pointer"
+              >
+                账号与模型
+              </Tabs.Trigger>
+              <Tabs.Trigger
+                value="appearance"
+                className="rounded-full py-1.5 text-[13px] font-medium text-ink-secondary transition-[background-color,color,box-shadow] data-[state=active]:bg-sheet data-[state=active]:font-semibold data-[state=active]:text-lapis data-[state=active]:shadow-xs cursor-pointer"
+              >
+                外观与背景
+              </Tabs.Trigger>
+              <Tabs.Trigger
+                value="engine"
+                className="rounded-full py-1.5 text-[13px] font-medium text-ink-secondary transition-[background-color,color,box-shadow] data-[state=active]:bg-sheet data-[state=active]:font-semibold data-[state=active]:text-lapis data-[state=active]:shadow-xs cursor-pointer"
+              >
+                引擎与缓存
+              </Tabs.Trigger>
+            </Tabs.List>
+
+            <Tabs.Content value="provider" className="space-y-5">
+              {/* Provider Selector Pills (Zero-Config Free, Offline Tiny, Cloud AI & Custom) */}
+              <div
+                role="radiogroup"
+                aria-label="翻译服务提供方"
+                className="flex flex-wrap gap-1.5"
+              >
+                {PROVIDERS.map((item) => {
+                  const active = draft.activeProvider === item.id;
+                  return (
+                    <button
+                      key={item.id}
+                      type="button"
+                      role="radio"
+                      aria-checked={active}
+                      onClick={() => setDraft({ ...draft, activeProvider: item.id })}
+                      className={cn(
+                        "inline-flex items-center gap-1.5 rounded-full border px-3 py-1.5 text-[12.5px] font-medium transition-[background-color,border-color,color,transform] duration-150 active:scale-95 cursor-pointer",
+                        active
+                          ? "border-lapis bg-lapis-tonal text-lapis-on-tonal font-semibold shadow-xs"
+                          : "border-rule bg-sheet/65 text-ink-secondary hover:border-rule-strong hover:bg-sheet hover:text-ink"
+                      )}
+                    >
+                      <ProviderIcon provider={item.id} className="h-3.5 w-3.5" />
+                      <span>{item.label}</span>
+                      {item.tag && (
+                        <span className="rounded-full bg-verdigris-tint px-1.5 py-0.2 text-[10px] font-semibold text-verdigris">
+                          {item.tag}
+                        </span>
+                      )}
+                    </button>
+                  );
+                })}
+              </div>
+
+              {draft.activeProvider === "free_builtin" && (
+                <div className="space-y-3.5 border-t border-rule pt-4">
+                  <div className="rounded-xl border border-verdigris-rule bg-verdigris-tint/65 px-3.5 py-2.5 text-[12.5px] text-verdigris">
+                    <span className="font-semibold">开箱即用真 LLM 大模型：</span>
+                    无需注册账号、无需填写 API Key，默认优先使用免费上下文大模型翻译，遇到限流自动兜底切换。
+                  </div>
+                  <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+                    {FREE_CHANNELS.map((ch) => {
+                      const active = (draft.credentials.freeEngine || "auto") === ch.id;
+                      return (
+                        <button
+                          key={ch.id}
+                          type="button"
+                          onClick={() =>
+                            setDraft({
+                              ...draft,
+                              credentials: { ...draft.credentials, freeEngine: ch.id },
+                            })
+                          }
+                          className={cn(
+                            "flex flex-col items-start rounded-xl border p-3 text-left transition-colors cursor-pointer",
+                            active
+                              ? "border-lapis bg-lapis-tint/65"
+                              : "border-rule bg-sheet/65 hover:border-rule-strong"
+                          )}
+                        >
+                          <div className="flex w-full items-center justify-between gap-2">
+                            <span className="text-[13px] font-semibold text-ink">{ch.label}</span>
+                            {active && <Check className="h-3.5 w-3.5 text-lapis" strokeWidth={2.5} />}
+                          </div>
+                          <span className="mt-0.5 text-[11.5px] text-ink-muted">{ch.desc}</span>
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+              )}
+
+              {draft.activeProvider === "chatgpt_oauth" && (
+                <div className="space-y-4 border-t border-rule pt-4">
+                  <div className="flex items-center justify-between gap-4">
+                    <div>
+                      <div className="flex items-center gap-2 text-[15px] font-semibold text-ink">
+                        <ProviderIcon provider="chatgpt_oauth" className="h-4 w-4" />
+                        Sign in with ChatGPT
+                      </div>
+                      <p className="mt-0.5 text-[13px] text-ink-muted">
+                        {draft.chatgptOAuth.connected
+                          ? `已连接 ${draft.chatgptOAuth.accountEmail ?? "ChatGPT 账号"}（${draft.chatgptOAuth.planType ?? "Subscription"}）`
+                          : "直接复用 ChatGPT 订阅额度，通过官方 OAuth PKCE 授权。"}
+                      </p>
+                    </div>
+                    {draft.chatgptOAuth.connected ? (
+                      <Button
+                        variant="outline"
+                        size="sm"
+                        disabled={oauthBusy}
+                        onClick={() => void handleChatgptLogout()}
+                      >
+                        <LogOut className="h-3.5 w-3.5" strokeWidth={1.6} />
+                        退出
+                      </Button>
+                    ) : (
+                      <Button
+                        variant="brand"
+                        size="sm"
+                        disabled={oauthBusy}
+                        onClick={() => void handleChatgptLogin()}
+                      >
+                        {oauthBusy ? (
+                          <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                        ) : (
+                          <LogIn className="h-3.5 w-3.5" strokeWidth={1.7} />
+                        )}
+                        一键登录
+                      </Button>
+                    )}
+                  </div>
+                  <ModelTierPicker
+                    label="ChatGPT 模型与档位"
+                    models={CHATGPT_MODELS}
+                    value={draft.credentials.chatgptModel}
+                    onChange={(modelId) =>
+                      setDraft({
+                        ...draft,
+                        credentials: { ...draft.credentials, chatgptModel: modelId },
+                      })
+                    }
+                    placeholder="gpt-6.2-sol"
+                  />
+                  <CodexTierSelector
+                    effort={draft.credentials.reasoningEffort ?? "medium"}
+                    serviceTier={draft.credentials.serviceTier ?? "fast"}
+                    showServiceTier
+                    onChangeEffort={(reasoningEffort) =>
+                      setDraft({
+                        ...draft,
+                        credentials: { ...draft.credentials, reasoningEffort },
+                      })
+                    }
+                    onChangeServiceTier={(serviceTier) =>
+                      setDraft({
+                        ...draft,
+                        credentials: { ...draft.credentials, serviceTier },
+                      })
+                    }
+                  />
+                </div>
+              )}
+
+              {draft.activeProvider === "gemini" && (
+                <div className="space-y-3.5 border-t border-rule pt-4">
+                  <div>
+                    <label className="mb-1.5 block text-[13px] font-medium text-ink-secondary">
+                      Gemini API Key（存入系统钥匙串）
+                    </label>
+                    <div className="relative">
+                      <Input
+                        type={showGeminiKey ? "text" : "password"}
+                        value={draft.credentials.geminiApiKey ?? ""}
+                        onChange={(e) =>
+                          setDraft({
+                            ...draft,
+                            credentials: { ...draft.credentials, geminiApiKey: e.target.value },
+                          })
+                        }
+                        placeholder="AIza..."
+                        className="pr-10"
+                      />
+                      <button
+                        type="button"
+                        onClick={() => setShowGeminiKey((v) => !v)}
+                        aria-label={showGeminiKey ? "隐藏密钥" : "显示密钥"}
+                        className="absolute right-2.5 top-1/2 -translate-y-1/2 rounded p-1 text-ink-muted hover:text-ink cursor-pointer"
+                      >
+                        {showGeminiKey ? (
+                          <EyeOff className="h-4 w-4" strokeWidth={1.6} />
+                        ) : (
+                          <Eye className="h-4 w-4" strokeWidth={1.6} />
+                        )}
+                      </button>
+                    </div>
+                  </div>
+                  <ModelTierPicker
+                    label="Gemini 模型与档位"
+                    models={GEMINI_MODELS}
+                    value={draft.credentials.geminiModel}
+                    onChange={(modelId) =>
+                      setDraft({
+                        ...draft,
+                        credentials: { ...draft.credentials, geminiModel: modelId },
+                      })
+                    }
+                    placeholder="gemini-4-neon"
+                  />
+                  <CodexTierSelector
+                    effort={draft.credentials.reasoningEffort ?? "medium"}
+                    serviceTier={draft.credentials.serviceTier ?? "fast"}
+                    onChangeEffort={(reasoningEffort) =>
+                      setDraft({
+                        ...draft,
+                        credentials: { ...draft.credentials, reasoningEffort },
+                      })
+                    }
+                    onChangeServiceTier={(serviceTier) =>
+                      setDraft({
+                        ...draft,
+                        credentials: { ...draft.credentials, serviceTier },
+                      })
+                    }
+                  />
+                </div>
+              )}
+
+              {draft.activeProvider === "openai" && (
+                <div className="space-y-3.5 border-t border-rule pt-4">
+                  <div>
+                    <label className="mb-1.5 block text-[13px] font-medium text-ink-secondary">
+                      OpenAI API Key（存入系统钥匙串）
+                    </label>
+                    <div className="relative">
+                      <Input
+                        type={showOpenaiKey ? "text" : "password"}
+                        value={draft.credentials.openaiApiKey ?? ""}
+                        onChange={(e) =>
+                          setDraft({
+                            ...draft,
+                            credentials: { ...draft.credentials, openaiApiKey: e.target.value },
+                          })
+                        }
+                        placeholder="sk-..."
+                        className="pr-10"
+                      />
+                      <button
+                        type="button"
+                        onClick={() => setShowOpenaiKey((v) => !v)}
+                        aria-label={showOpenaiKey ? "隐藏密钥" : "显示密钥"}
+                        className="absolute right-2.5 top-1/2 -translate-y-1/2 rounded p-1 text-ink-muted hover:text-ink cursor-pointer"
+                      >
+                        {showOpenaiKey ? (
+                          <EyeOff className="h-4 w-4" strokeWidth={1.6} />
+                        ) : (
+                          <Eye className="h-4 w-4" strokeWidth={1.6} />
+                        )}
+                      </button>
+                    </div>
+                  </div>
+                  <ModelTierPicker
+                    label="GPT 模型与档位"
+                    models={OPENAI_MODELS}
+                    value={draft.credentials.openaiModel}
+                    onChange={(modelId) =>
+                      setDraft({
+                        ...draft,
+                        credentials: { ...draft.credentials, openaiModel: modelId },
+                      })
+                    }
+                    placeholder="gpt-6.2-sol"
+                  />
+                  <CodexTierSelector
+                    effort={draft.credentials.reasoningEffort ?? "medium"}
+                    serviceTier={draft.credentials.serviceTier ?? "fast"}
+                    showServiceTier
+                    onChangeEffort={(reasoningEffort) =>
+                      setDraft({
+                        ...draft,
+                        credentials: { ...draft.credentials, reasoningEffort },
+                      })
+                    }
+                    onChangeServiceTier={(serviceTier) =>
+                      setDraft({
+                        ...draft,
+                        credentials: { ...draft.credentials, serviceTier },
+                      })
+                    }
+                  />
+                  <div>
+                    <label className="mb-1.5 block text-[13px] font-medium text-ink-secondary">
+                      Base URL（可选，使用官方接口留空即可）
+                    </label>
+                    <Input
+                      value={draft.credentials.openaiBaseUrl ?? ""}
+                      onChange={(e) =>
+                        setDraft({
+                          ...draft,
+                          credentials: { ...draft.credentials, openaiBaseUrl: e.target.value },
+                        })
+                      }
+                      placeholder="https://api.openai.com/v1"
+                    />
+                  </div>
+                </div>
+              )}
+
+              {draft.activeProvider === "custom_openai" && (
+                <div className="space-y-3.5 border-t border-rule pt-4">
+                  <div>
+                    <div className="mb-1.5 text-[12px] font-medium text-ink-muted">
+                      一键填入常用接口（标注「国内」的通道可直接访问，无需代理）
+                    </div>
+                    <div className="flex flex-wrap gap-1.5">
+                      {CUSTOM_API_PRESETS.map((preset) => (
+                        <button
+                          key={preset.label}
+                          type="button"
+                          onClick={() =>
+                            setDraft({
+                              ...draft,
+                              credentials: {
+                                ...draft.credentials,
+                                customLabel: preset.label,
+                                customBaseUrl: preset.baseUrl,
+                                customModel: preset.model,
+                              },
+                            })
+                          }
+                          className="inline-flex items-center gap-1 rounded-full border border-rule bg-sheet/80 px-2.5 py-1 text-[12px] font-medium text-ink-secondary transition-colors hover:border-lapis-rule hover:bg-lapis-tint/60 hover:text-lapis cursor-pointer"
+                        >
+                          <span>{preset.label}</span>
+                          {preset.badge && (
+                            <span className="rounded-full bg-verdigris-tint px-1.5 text-[10px] font-semibold text-verdigris">
+                              {preset.badge}
+                            </span>
+                          )}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+
+                  {(() => {
+                    const matchedPreset =
+                      CUSTOM_API_PRESETS.find(
+                        (p) =>
+                          p.baseUrl === draft.credentials.customBaseUrl ||
+                          p.label === draft.credentials.customLabel
+                      ) ?? CUSTOM_API_PRESETS[0];
+                    return (
+                      <ModelTierPicker
+                        label={`${matchedPreset.label} 模型与档位`}
+                        models={matchedPreset.models}
+                        value={draft.credentials.customModel}
+                        onChange={(modelId) =>
+                          setDraft({
+                            ...draft,
+                            credentials: { ...draft.credentials, customModel: modelId },
+                          })
+                        }
+                        placeholder={matchedPreset.model}
+                      />
+                    );
+                  })()}
+
+                  <div className="grid grid-cols-2 gap-3">
+                    <div>
+                      <label className="mb-1.5 block text-[13px] font-medium text-ink-secondary">
+                        接口名称（可选）
+                      </label>
+                      <Input
+                        value={draft.credentials.customLabel ?? ""}
+                        onChange={(e) =>
+                          setDraft({
+                            ...draft,
+                            credentials: { ...draft.credentials, customLabel: e.target.value },
+                          })
+                        }
+                        placeholder="如 通义千问 / DeepSeek"
+                      />
+                    </div>
+                    <div>
+                      <label className="mb-1.5 block text-[13px] font-medium text-ink-secondary">
+                        Base URL
+                      </label>
+                      <Input
+                        value={draft.credentials.customBaseUrl ?? ""}
+                        onChange={(e) =>
+                          setDraft({
+                            ...draft,
+                            credentials: { ...draft.credentials, customBaseUrl: e.target.value },
+                          })
+                        }
+                        placeholder="https://dashscope.aliyuncs.com/compatible-mode/v1"
+                      />
+                    </div>
+                  </div>
+
+                  <div>
+                    <label className="mb-1.5 block text-[13px] font-medium text-ink-secondary">
+                      API Key（存入系统钥匙串，内网无鉴权可留空）
+                    </label>
+                    <div className="relative">
+                      <Input
+                        type={showCustomKey ? "text" : "password"}
+                        value={draft.credentials.customApiKey ?? ""}
+                        onChange={(e) =>
+                          setDraft({
+                            ...draft,
+                            credentials: { ...draft.credentials, customApiKey: e.target.value },
+                          })
+                        }
+                        placeholder="sk-..."
+                        className="pr-10"
+                      />
+                      <button
+                        type="button"
+                        onClick={() => setShowCustomKey((v) => !v)}
+                        aria-label={showCustomKey ? "隐藏密钥" : "显示密钥"}
+                        className="absolute right-2.5 top-1/2 -translate-y-1/2 rounded p-1 text-ink-muted hover:text-ink cursor-pointer"
+                      >
+                        {showCustomKey ? (
+                          <EyeOff className="h-4 w-4" strokeWidth={1.6} />
+                        ) : (
+                          <Eye className="h-4 w-4" strokeWidth={1.6} />
+                        )}
+                      </button>
+                    </div>
+                  </div>
+                </div>
+              )}
+
+              {(draft.activeProvider === "local_openai" || draft.activeProvider === "offline_tiny") && (
+                <div className="space-y-4 border-t border-rule pt-4">
+                  {/* Flagship 1-Click Zero-Setup Local LLM Deploy Card */}
+                  <div className="space-y-3 rounded-2xl border border-lapis-rule/80 bg-lapis-tint/45 p-4">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <div>
+                        <div className="text-[14px] font-semibold text-ink">
+                          一键自动部署本地大模型（免装 Ollama）
+                        </div>
+                        <p className="mt-0.5 text-[12px] text-ink-muted">
+                          自动下载独立推理引擎与最新 Qwen3.5 模型并后台静默运行，完全离线隐私
+                        </p>
+                      </div>
+                      {localLlmStatus?.running && (
+                        <span className="inline-flex items-center gap-1.5 rounded-full bg-verdigris-tint px-2.5 py-1 text-[11.5px] font-semibold text-verdigris">
+                          <span className="h-2 w-2 rounded-full bg-verdigris-solid" />
+                          运行中 · {localLlmStatus.activeModelId}
+                        </span>
+                      )}
+                    </div>
+
+                    <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+                      {ONE_CLICK_LOCAL_MODELS.map((m) => {
+                        const active = selectedLocalPreset === m.id;
+                        return (
+                          <button
+                            key={m.id}
+                            type="button"
+                            disabled={deployingLocalLlm}
+                            onClick={() => setSelectedLocalPreset(m.id)}
+                            className={cn(
+                              "flex flex-col items-start rounded-xl border p-2.5 text-left transition-colors cursor-pointer disabled:opacity-60",
+                              active
+                                ? "border-lapis bg-sheet"
+                                : "border-rule bg-sheet/65 hover:border-rule-strong"
+                            )}
+                          >
+                            <div className="flex w-full items-center justify-between gap-1.5">
+                              <span className="text-[13px] font-semibold text-ink">{m.label}</span>
+                              <span className="rounded-full bg-lapis-tonal px-2 py-0.5 text-[10.5px] font-semibold text-lapis-on-tonal">
+                                {m.tag}
+                              </span>
+                            </div>
+                            <span className="mt-1 text-[11.5px] text-ink-muted">{m.desc}</span>
+                          </button>
+                        );
+                      })}
+                    </div>
+
+                    {localLlmProgress && (
+                      <div className="space-y-1.5 rounded-xl border border-lapis-rule bg-sheet/85 px-3 py-2.5">
+                        <div className="flex items-center justify-between gap-2 text-[12px] text-ink-secondary">
+                          <span className="truncate">{localLlmProgress.message}</span>
+                          <span className="shrink-0 font-semibold text-lapis tabular-nums">
+                            {Math.round(localLlmProgress.percent)}%
+                          </span>
+                        </div>
+                        <div className="h-2 w-full overflow-hidden rounded-full bg-linen">
+                          <div
+                            className="motion-shimmer h-full rounded-full bg-lapis transition-[width] duration-200"
+                            style={{ width: `${Math.max(5, Math.min(100, localLlmProgress.percent))}%` }}
+                          />
+                        </div>
+                        {localLlmProgress.totalBytes > 0 && (
+                          <div className="text-right text-[11px] text-ink-muted tabular-nums">
+                            {formatBytes(localLlmProgress.downloadedBytes)} /{" "}
+                            {formatBytes(localLlmProgress.totalBytes)}
+                          </div>
+                        )}
+                      </div>
+                    )}
+
+                    {localLlmError && (
+                      <div className="rounded-xl border border-vermilion-rule bg-vermilion-tint px-3 py-2 text-[12px] text-vermilion">
+                        {localLlmError}
+                      </div>
+                    )}
+
+                    <div className="flex flex-wrap items-center gap-2">
+                      <Button
+                        variant="brand"
+                        size="sm"
+                        disabled={deployingLocalLlm}
+                        onClick={() => void handleDeployLocalLlm()}
+                      >
+                        {deployingLocalLlm ? (
+                          <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                        ) : localLlmStatus?.running ? (
+                          <Play className="h-3.5 w-3.5" strokeWidth={1.8} />
+                        ) : (
+                          <Download className="h-3.5 w-3.5" strokeWidth={1.8} />
+                        )}
+                        {deployingLocalLlm
+                          ? "正在一键部署..."
+                          : localLlmStatus?.running
+                            ? "切换或重启此模型"
+                            : "一键部署并启动"}
+                      </Button>
+
+                      {localLlmStatus?.running && (
+                        <Button
+                          variant="outline"
+                          size="sm"
+                          disabled={deployingLocalLlm}
+                          onClick={() => void handleStopLocalLlm()}
+                        >
+                          <Square className="h-3 w-3" strokeWidth={2} />
+                          停止服务
+                        </Button>
+                      )}
+                    </div>
+                  </div>
+
+                  {/* Advanced: Manual Ollama / LM Studio connection */}
+                  <details className="rounded-xl border border-rule bg-sheet/55 px-3.5 py-2.5">
+                    <summary className="cursor-pointer text-[12.5px] font-medium text-ink-secondary select-none">
+                      高级：手动连接外部 Ollama / LM Studio / vLLM
+                    </summary>
+                    <div className="mt-3 space-y-3">
+                      <div className="flex flex-wrap gap-1.5">
+                        {LOCAL_LLM_PRESETS.map((preset) => (
+                          <button
+                            key={preset.label}
+                            type="button"
+                            onClick={() =>
+                              setDraft({
+                                ...draft,
+                                activeProvider: "local_openai",
+                                credentials: {
+                                  ...draft.credentials,
+                                  localBaseUrl: preset.baseUrl,
+                                  localModel: preset.model,
+                                },
+                              })
+                            }
+                            className="rounded-full border border-rule bg-sheet/80 px-2.5 py-1 text-[11.5px] font-medium text-ink-secondary transition-colors hover:border-lapis-rule hover:bg-lapis-tint/60 hover:text-lapis cursor-pointer"
+                          >
+                            {preset.label}
+                          </button>
+                        ))}
+                      </div>
+                      <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
+                        <div>
+                          <label className="mb-1 block text-[12px] font-medium text-ink-secondary">
+                            本地接口地址
+                          </label>
+                          <Input
+                            value={draft.credentials.localBaseUrl}
+                            onChange={(e) =>
+                              setDraft({
+                                ...draft,
+                                credentials: { ...draft.credentials, localBaseUrl: e.target.value },
+                              })
+                            }
+                            placeholder="http://localhost:11434/v1"
+                          />
+                        </div>
+                        <div>
+                          <label className="mb-1 block text-[12px] font-medium text-ink-secondary">
+                            本地模型名称
+                          </label>
+                          <Input
+                            value={draft.credentials.localModel}
+                            onChange={(e) =>
+                              setDraft({
+                                ...draft,
+                                credentials: { ...draft.credentials, localModel: e.target.value },
+                              })
+                            }
+                            placeholder="qwen3.5:4b"
+                          />
+                        </div>
+                      </div>
+                    </div>
+                  </details>
+                </div>
+              )}
+
+              <div className="flex items-center justify-between pt-1">
+                <Button variant="outline" size="sm" disabled={testing} onClick={() => void handleTest()}>
+                  {testing ? (
+                    <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                  ) : (
+                    <ShieldCheck className="h-3.5 w-3.5" strokeWidth={1.6} />
+                  )}
+                  测试连接
+                </Button>
+                {health && (
+                  <span
+                    className={cn(
+                      "inline-flex items-center gap-1.5 text-[13px] tabular-nums",
+                      health.ok ? "text-verdigris" : "text-vermilion"
+                    )}
+                  >
+                    {health.ok && <CheckCircle2 className="h-4 w-4" strokeWidth={1.8} />}
+                    {health.message}（{health.latencyMs}ms）
+                  </span>
+                )}
+              </div>
+            </Tabs.Content>
+
+            {/* ==================== APPEARANCE & BACKGROUND TAB ==================== */}
+            <Tabs.Content value="appearance" className="space-y-5">
+              {/* 1. Material Theme */}
+              <div>
+                <div className="mb-2 flex items-center justify-between">
+                  <div>
+                    <span className="text-[14px] font-semibold text-ink">主题风格</span>
+                    <span className="ml-2 text-[12px] text-ink-muted">
+                      每个主题独立保存下方所有自定义参数
+                    </span>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      onAppearanceChange({ ...THEME_DEFAULT_APPEARANCE[theme] });
+                    }}
+                    className="inline-flex items-center gap-1 rounded-full px-2.5 py-1 text-[12px] font-medium text-ink-muted transition-colors hover:bg-sheet hover:text-ink cursor-pointer"
+                  >
+                    <RotateCcw className="h-3.5 w-3.5" strokeWidth={1.7} />
+                    恢复本主题默认
+                  </button>
+                </div>
+                <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-3">
+                  {THEME_OPTIONS.map((opt) => {
+                    const active = theme === opt.id;
+                    return (
+                      <button
+                        key={opt.id}
+                        type="button"
+                        onClick={() => onThemeChange(opt.id)}
+                        className={cn(
+                          "flex flex-col items-start rounded-2xl border p-3 text-left transition-[border-color,background-color,transform] duration-150 hover:-translate-y-0.5 active:scale-[0.98] cursor-pointer",
+                          active
+                            ? "border-lapis bg-lapis-tint/65 shadow-xs"
+                            : "border-rule bg-sheet/65 hover:border-rule-strong"
+                        )}
+                      >
+                        <div className="flex w-full items-center justify-between gap-2">
+                          <span className="flex items-center gap-1.5">
+                            <span
+                              className="h-4 w-4 rounded-full border border-black/15"
+                              style={{ background: opt.swatchBg }}
+                            />
+                            <span
+                              className="h-2.5 w-2.5 rounded-full"
+                              style={{ backgroundColor: opt.swatchAccent }}
+                            />
+                          </span>
+                          {active && <Check className="h-3.5 w-3.5 text-lapis" strokeWidth={2.5} />}
+                        </div>
+                        <span className="mt-2 text-[13px] font-semibold text-ink">{opt.label}</span>
+                        <span className="mt-0.5 text-[11px] leading-snug text-ink-muted">
+                          {opt.desc}
+                        </span>
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+
+              {/* 2. Background Wallpapers + Custom Local Image */}
+              <div className="border-t border-rule pt-4">
+                <div className="mb-2.5 flex items-center justify-between gap-2">
+                  <span className="text-[14px] font-semibold text-ink">背景壁纸</span>
+                  <div className="flex items-center gap-2">
+                    <input
+                      ref={fileInputRef}
+                      type="file"
+                      accept="image/*"
+                      className="hidden"
+                      onChange={(e) => void handleWallpaperSelected(e)}
+                    />
+                    {appearance.customBgImage && (
+                      <Button
+                        variant="ghost"
+                        size="sm"
+                        onClick={() =>
+                          onAppearanceChange({ ...appearance, customBgImage: undefined })
+                        }
+                      >
+                        清除图片
+                      </Button>
+                    )}
+                    <Button
+                      variant="outline"
+                      size="sm"
+                      disabled={bgUploading}
+                      onClick={() => fileInputRef.current?.click()}
+                    >
+                      {bgUploading ? (
+                        <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                      ) : (
+                        <ImagePlus className="h-3.5 w-3.5" strokeWidth={1.7} />
+                      )}
+                      上传自定义背景
+                    </Button>
+                  </div>
+                </div>
+
+                <div className="grid grid-cols-3 gap-2 sm:grid-cols-6">
+                  {BACKGROUND_PRESETS.map((bg) => {
+                    const active = !appearance.customBgImage && appearance.backgroundPreset === bg.id;
+                    return (
+                      <button
+                        key={bg.id}
+                        type="button"
+                        onClick={() =>
+                          onAppearanceChange({
+                            ...appearance,
+                            backgroundPreset: bg.id,
+                            customBgImage: undefined,
+                          })
+                        }
+                        className={cn(
+                          "group flex flex-col items-center gap-1.5 rounded-xl border p-1.5 transition-[border-color,transform] duration-150 hover:-translate-y-0.5 active:scale-95 cursor-pointer",
+                          active ? "border-lapis bg-lapis-tint/55" : "border-rule bg-sheet/60"
+                        )}
+                      >
+                        <span
+                          className="relative block h-9 w-full rounded-lg border border-black/10"
+                          style={{ background: bg.preview }}
+                        >
+                          {active && (
+                            <span className="absolute right-1 top-1 flex h-4 w-4 items-center justify-center rounded-full bg-lapis text-white">
+                              <Check className="h-2.5 w-2.5" strokeWidth={3} />
+                            </span>
+                          )}
+                        </span>
+                        <span className="truncate text-[11px] font-medium text-ink-secondary">
+                          {bg.label}
+                        </span>
+                      </button>
+                    );
+                  })}
+                </div>
+
+                <div className="mt-3 space-y-2 rounded-[var(--radius-card)] border border-rule bg-sheet/65 px-3.5 py-3">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-[12.5px] font-medium text-ink-secondary">
+                      背景壁纸磨砂档位
+                    </span>
+                    <span className="text-[12px] font-semibold text-lapis">
+                      {BG_FROST_LEVELS.find((l) => l.level === appearance.bgFrostLevel)?.label ??
+                        "2 档 · 轻雾"}
+                    </span>
+                  </div>
+                  <div className="grid grid-cols-5 gap-1.5">
+                    {BG_FROST_LEVELS.map((step) => {
+                      const active = appearance.bgFrostLevel === step.level;
+                      return (
+                        <button
+                          key={step.level}
+                          type="button"
+                          onClick={() =>
+                            onAppearanceChange({
+                              ...appearance,
+                              bgFrostLevel: step.level,
+                            })
+                          }
+                          className={cn(
+                            "rounded-[var(--radius-control)] border py-1.5 text-[12px] font-medium transition-colors cursor-pointer",
+                            active
+                              ? "border-lapis bg-lapis-tonal text-lapis-on-tonal font-semibold"
+                              : "border-rule bg-sheet/75 text-ink-secondary hover:border-rule-strong hover:text-ink"
+                          )}
+                        >
+                          {step.shortLabel}
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+              </div>
+
+              {/* 3. Accent Color Swatches */}
+              <div className="border-t border-rule pt-4">
+                <div className="mb-2.5 text-[14px] font-semibold text-ink">主题强调色</div>
+                <div className="flex flex-wrap items-center gap-2">
+                  {ACCENT_PRESETS.map((ac) => {
+                    const active = appearance.accentPreset === ac.id;
+                    return (
+                      <button
+                        key={ac.id}
+                        type="button"
+                        onClick={() => onAppearanceChange({ ...appearance, accentPreset: ac.id })}
+                        className={cn(
+                          "inline-flex items-center gap-1.5 rounded-full border px-3 py-1 text-[12px] font-medium transition-[border-color,transform] duration-150 hover:-translate-y-0.5 active:scale-95 cursor-pointer",
+                          active
+                            ? "border-lapis bg-lapis-tonal text-lapis-on-tonal font-semibold"
+                            : "border-rule bg-sheet/70 text-ink-secondary hover:border-rule-strong"
+                        )}
+                      >
+                        <span
+                          className="h-3 w-3 rounded-full border border-black/15"
+                          style={{ background: ac.swatch }}
+                        />
+                        {ac.label}
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+
+              {/* 3.5 Unified Font Selector */}
+              <div className="border-t border-rule pt-4">
+                <div className="mb-2.5 text-[14px] font-semibold text-ink">界面与阅读字体</div>
+                <div className="grid grid-cols-2 gap-2 sm:grid-cols-5">
+                  {FONT_PRESETS.map((fp) => {
+                    const active = (appearance.fontPreset ?? "rounded") === fp.id;
+                    return (
+                      <button
+                        key={fp.id}
+                        type="button"
+                        onClick={() => onAppearanceChange({ ...appearance, fontPreset: fp.id })}
+                        className={cn(
+                          "flex flex-col items-start rounded-xl border p-2.5 text-left transition-[border-color,background-color,transform] duration-150 hover:-translate-y-0.5 active:scale-95 cursor-pointer",
+                          active
+                            ? "border-lapis bg-lapis-tint/65"
+                            : "border-rule bg-sheet/65 hover:border-rule-strong"
+                        )}
+                      >
+                        <div className="flex w-full items-center justify-between gap-1">
+                          <span className="text-[12.5px] font-semibold text-ink">{fp.label}</span>
+                          {active && <Check className="h-3.5 w-3.5 text-lapis" strokeWidth={2.5} />}
+                        </div>
+                        <span
+                          className="mt-1 truncate text-[12px] text-ink-muted"
+                          style={{ fontFamily: fp.stack }}
+                        >
+                          {fp.sample}
+                        </span>
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+
+              {/* 4. 5-Level Discrete Glass Transparency Control (Rounded-Rectangle Geometry Locked Per Theme) */}
+              <div className="border-t border-rule pt-4">
+                <div className="rounded-[var(--radius-card)] border border-rule bg-sheet/65 px-3.5 py-3">
+                  <div className="flex items-center justify-between gap-2">
+                    <div>
+                      <div className="text-[13.5px] font-semibold text-ink">背景玻璃透明度</div>
+                      <div className="text-[11.5px] text-ink-muted">
+                        圆角矩形已按当前主题定型，玻璃通透度支持 1–5 档精准调节
+                      </div>
+                    </div>
+                    <span className="shrink-0 text-[12.5px] font-semibold text-lapis">
+                      {GLASS_OPACITY_LEVELS.find((g) => g.level === appearance.glassLevel)?.label ??
+                        "2 档 · 轻透"}
+                    </span>
+                  </div>
+                  <div className="mt-2.5 grid grid-cols-5 gap-1.5">
+                    {GLASS_OPACITY_LEVELS.map((step) => {
+                      const active = appearance.glassLevel === step.level;
+                      return (
+                        <button
+                          key={step.level}
+                          type="button"
+                          onClick={() =>
+                            onAppearanceChange({
+                              ...appearance,
+                              glassLevel: step.level,
+                            })
+                          }
+                          className={cn(
+                            "flex flex-col items-center gap-1 rounded-[var(--radius-control)] border py-2 text-[12px] font-medium transition-colors cursor-pointer",
+                            active
+                              ? "border-lapis bg-lapis-tonal text-lapis-on-tonal font-semibold"
+                              : "border-rule bg-sheet/75 text-ink-secondary hover:border-rule-strong hover:text-ink"
+                          )}
+                        >
+                          <span>{step.shortLabel}</span>
+                          <span className="text-[10.5px] opacity-75">
+                            {step.label.split("·")[1]?.trim()}
+                          </span>
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+              </div>
+
+              {/* 5. Global UI Scale & Motion Intensity */}
+              <div className="space-y-3 border-t border-rule pt-4">
+                <div className="flex flex-wrap items-center justify-between gap-3">
+                  <div>
+                    <div className="text-[14px] font-semibold text-ink">界面缩放比例</div>
+                    <div className="text-[11.5px] text-ink-muted">
+                      支持快捷键 Ctrl + / - / 0 随时调节
+                    </div>
+                  </div>
+                  <div className="inline-flex overflow-hidden rounded-full border border-rule-strong bg-sheet/70 text-[12px] tabular-nums">
+                    {([90, 100, 110, 115] as const).map((pct, idx) => (
+                      <button
+                        key={pct}
+                        type="button"
+                        onClick={() => onAppearanceChange({ ...appearance, uiScale: pct })}
+                        className={cn(
+                          "px-3 py-1 font-medium transition-colors cursor-pointer",
+                          idx > 0 && "border-l border-rule",
+                          (appearance.uiScale ?? 100) === pct
+                            ? "bg-lapis-tonal text-lapis-on-tonal font-semibold"
+                            : "text-ink-secondary hover:bg-sheet"
+                        )}
+                      >
+                        {pct}%
+                      </button>
+                    ))}
+                  </div>
+                </div>
+
+                <div className="flex items-center justify-between gap-4">
+                  <span className="inline-flex items-center gap-1.5 text-[14px] font-semibold text-ink">
+                    <Sparkles className="h-4 w-4 text-lapis" strokeWidth={1.8} />
+                    按钮与界面动效
+                  </span>
+                  <div className="inline-flex overflow-hidden rounded-full border border-rule-strong bg-sheet/70 text-[12px]">
+                    {(
+                      [
+                        { id: "vivid", label: "灵动增强" },
+                        { id: "standard", label: "标准" },
+                        { id: "reduced", label: "极简" },
+                      ] as { id: MotionLevel; label: string }[]
+                    ).map((m, idx) => (
+                      <button
+                        key={m.id}
+                        type="button"
+                        onClick={() => onAppearanceChange({ ...appearance, motionLevel: m.id })}
+                        className={cn(
+                          "px-3 py-1 font-medium transition-colors cursor-pointer",
+                          idx > 0 && "border-l border-rule",
+                          appearance.motionLevel === m.id
+                            ? "bg-lapis-tonal text-lapis-on-tonal font-semibold"
+                            : "text-ink-secondary hover:bg-sheet"
+                        )}
+                      >
+                        {m.label}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              </div>
+            </Tabs.Content>
+
+            <Tabs.Content value="engine" className="divide-y divide-rule">
+              <div className="pb-4">
+                <div className="flex items-baseline justify-between gap-4">
+                  <div className="text-[15px] font-semibold text-ink">BabelDOC PDF 保排版引擎</div>
+                  <span
+                    className={cn(
+                      "text-[13px] font-medium",
+                      engines?.babeldocAvailable ? "text-verdigris" : "text-ochre"
+                    )}
+                  >
+                    {engines?.babeldocAvailable ? "已就绪" : "待安装"}
+                  </span>
+                </div>
+                <p className="mt-1 text-[13px] text-ink-muted">
+                  {engines?.babeldocAvailable
+                    ? `已就绪（${engines.babeldocVersion ?? "available"}），翻译 PDF 时自动保留公式、图表与多栏版式。`
+                    : "未安装时也可直接用内置 PDF 引擎翻译；点击下方一键安装即可解锁论文公式与多栏保排版（无需预装 Python）。"}
+                </p>
+                {!engines?.babeldocAvailable && (
+                  <div className="mt-2.5 space-y-2">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <Button
+                        variant="brand"
+                        size="sm"
+                        disabled={installingBabeldoc}
+                        onClick={() => void handleInstallBabeldoc()}
+                      >
+                        {installingBabeldoc ? (
+                          <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                        ) : (
+                          <Download className="h-3.5 w-3.5" strokeWidth={1.8} />
+                        )}
+                        {installingBabeldoc ? "正在自动安装（约 1 分钟）..." : "一键自动安装（免装 Python）"}
+                      </Button>
+                      <Button
+                        variant="ghost"
+                        size="sm"
+                        onClick={() => void handleCopyInstallCmd()}
+                      >
+                        {copiedCmd ? (
+                          <Check className="h-3.5 w-3.5 text-verdigris" strokeWidth={2.2} />
+                        ) : (
+                          <Copy className="h-3.5 w-3.5" strokeWidth={1.7} />
+                        )}
+                        {copiedCmd ? "已复制命令" : "复制手动命令"}
+                      </Button>
+                    </div>
+                    {babeldocInstallError && (
+                      <div className="rounded-lg border border-vermilion-rule bg-vermilion-tint px-3 py-2 text-[12px] text-vermilion">
+                        {babeldocInstallError}
+                      </div>
+                    )}
+                  </div>
+                )}
+              </div>
+
+              <div className="py-4">
+                <div className="mb-2.5 text-[15px] font-semibold text-ink">温和限速节奏</div>
+                <div
+                  role="radiogroup"
+                  aria-label="限速预设"
+                  className="grid grid-cols-3 overflow-hidden rounded-full border border-rule-strong bg-sheet/60"
+                >
+                  {RATE_PRESETS.map((preset, idx) => {
+                    const active = draft.rateLimit.requestsPerMinute === preset.rpm;
+                    return (
+                      <button
+                        key={preset.id}
+                        type="button"
+                        role="radio"
+                        aria-checked={active}
+                        onClick={() =>
+                          setDraft({
+                            ...draft,
+                            rateLimit: {
+                              requestsPerMinute: preset.rpm,
+                              maxConcurrency: preset.conc,
+                              minIntervalMs: preset.interval,
+                            },
+                          })
+                        }
+                        className={cn(
+                          "py-2 text-center text-[13px] font-medium transition-colors cursor-pointer tabular-nums",
+                          idx > 0 && "border-l border-rule-strong",
+                          active
+                            ? "bg-lapis-tonal text-lapis-on-tonal font-semibold"
+                            : "bg-transparent text-ink-secondary hover:bg-ink/[0.05]"
+                        )}
+                      >
+                        {preset.label} · {preset.rpm} RPM
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+
+              <div className="pt-4">
+                <div className="flex items-center justify-between gap-4">
+                  <div className="flex items-start gap-2.5">
+                    <Database className="mt-0.5 h-4 w-4 text-verdigris" strokeWidth={1.6} />
+                    <div>
+                      <div className="text-[15px] font-semibold text-ink">SQLite 本地缓存</div>
+                      <p className="mt-0.5 text-[13px] text-ink-muted tabular-nums">
+                        {cacheStats
+                          ? `${cacheStats.entryCount} 条译文 · ${formatBytes(cacheStats.dbSizeBytes)} · 命中 ${cacheStats.totalHits} 次`
+                          : "长文档断点续传，避免重复消耗额度"}
+                      </p>
+                    </div>
+                  </div>
+                  <Switch.Root
+                    checked={draft.enableCache}
+                    onCheckedChange={(checked) => setDraft({ ...draft, enableCache: checked })}
+                    className="relative h-6 w-11 rounded-full bg-rule transition-colors duration-150 data-[state=checked]:bg-lapis cursor-pointer"
+                  >
+                    <Switch.Thumb className="block h-5 w-5 translate-x-0.5 rounded-full bg-white shadow-xs transition-transform duration-150 data-[state=checked]:translate-x-5" />
+                  </Switch.Root>
+                </div>
+                <div className="mt-3 flex items-center justify-end gap-3">
+                  {cacheCleared && (
+                    <span className="motion-pop inline-flex items-center gap-1 text-[12.5px] font-medium text-verdigris">
+                      <Check className="h-3.5 w-3.5" strokeWidth={2.2} />
+                      缓存已清空
+                    </span>
+                  )}
+                  <Button
+                    variant="destructive"
+                    size="sm"
+                    disabled={clearingCache}
+                    onClick={() => void handleClearCache()}
+                  >
+                    <Trash2 className="h-3.5 w-3.5" strokeWidth={1.6} />
+                    清空缓存
+                  </Button>
+                </div>
+              </div>
+            </Tabs.Content>
+          </Tabs.Root>
+
+          <div className="mt-6 flex items-center justify-end gap-2.5 border-t border-rule pt-4">
+            <Button variant="ghost" onClick={() => onOpenChange(false)}>
+              取消
+            </Button>
+            <Button variant="brand" disabled={saving} onClick={() => void handleSave()}>
+              {saving && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
+              保存设置
+            </Button>
+          </div>
+          </Dialog.Content>
+        </div>
+      </Dialog.Portal>
+    </Dialog.Root>
+  );
+}

@@ -1,0 +1,515 @@
+<!doctype html>
+<html lang="zh-CN" data-site-theme="poster">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Folio Translate：一次翻译，自由排布双语文档</title>
+    <meta
+      name="description"
+      content="Folio Translate 是基于 Tauri v2 与 Rust 构建的开源跨平台桌面翻译器，支持 PDF、Word、PowerPoint 与 Markdown 一次翻译并零额外 Token 切换四种双语版面。"
+    />
+    <link rel="icon" type="image/png" href="./assets/icon-128.png" />
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link
+      href="https://fonts.googleapis.com/css2?family=Newsreader:ital,opsz,wght@0,6..72,400;0,6..72,600;1,6..72,400&family=Noto+Sans+SC:wght@500;600;700&family=Noto+Serif+SC:wght@400;600&family=Space+Grotesk:wght@500;600;700&display=swap"
+      rel="stylesheet"
+      media="print"
+      onload="this.media='all'"
+    />
+    <noscript>
+      <link
+        href="https://fonts.googleapis.com/css2?family=Newsreader:ital,opsz,wght@0,6..72,400;0,6..72,600;1,6..72,400&family=Noto+Sans+SC:wght@500;600;700&family=Noto+Serif+SC:wght@400;600&family=Space+Grotesk:wght@500;600;700&display=swap"
+        rel="stylesheet"
+      />
+    </noscript>
+    <link rel="stylesheet" href="./styles.css" />
+  </head>
+  <body>
+    <header class="header" id="site-header">
+      <div class="container header__inner">
+        <a class="brand" href="#top" aria-label="Folio Translate">
+          <span class="brand__mark" aria-hidden="true">F</span>
+          <span>Folio Translate</span>
+        </a>
+        <nav aria-label="主导航">
+          <ul class="nav-links">
+            <li><a href="#themes" data-nav-link="themes" data-i18n="nav.themes">阅读主题</a></li>
+            <li><a href="#workbench" data-nav-link="workbench" data-i18n="nav.workbench">文档工作台</a></li>
+            <li><a href="#engines" data-nav-link="engines" data-i18n="nav.engines">模型与缓存</a></li>
+            <li><a href="#download" data-nav-link="download" data-i18n="nav.download">下载</a></li>
+            <li><a href="#faq" data-nav-link="faq" data-i18n="nav.faq">常见问题</a></li>
+          </ul>
+        </nav>
+        <div class="header__right">
+          <div class="swatch-bar" role="group" aria-label="全站材质主题">
+            <button type="button" class="swatch swatch--poster" data-site-swatch="poster" aria-pressed="true" title="港风海报"></button>
+            <button type="button" class="swatch swatch--liquid" data-site-swatch="liquid" aria-pressed="false" title="液态玻璃"></button>
+            <button type="button" class="swatch swatch--parchment" data-site-swatch="parchment" aria-pressed="false" title="牛皮纸"></button>
+            <button type="button" class="swatch swatch--dark" data-site-swatch="dark" aria-pressed="false" title="暗夜玻璃"></button>
+            <button type="button" class="swatch swatch--hifi" data-site-swatch="hifi" aria-pressed="false" title="复古随身听"></button>
+          </div>
+          <div class="segmented" role="group" aria-label="语言切换">
+            <button type="button" class="segmented__item" data-lang="zh" aria-pressed="true">中文</button>
+            <button type="button" class="segmented__item" data-lang="en" aria-pressed="false">EN</button>
+          </div>
+          <button
+            type="button"
+            class="menu-btn"
+            id="mobile-menu-btn"
+            aria-expanded="false"
+            aria-controls="mobile-drawer"
+            aria-label="展开导航菜单"
+          >
+            <svg width="18" height="18" viewBox="0 0 18 18" fill="none" aria-hidden="true">
+              <path d="M2.5 5H15.5M2.5 9H15.5M2.5 13H15.5" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" />
+            </svg>
+          </button>
+        </div>
+      </div>
+    </header>
+
+    <nav class="mobile-drawer" id="mobile-drawer" aria-label="移动端导航" hidden>
+      <ul class="mobile-drawer__list">
+        <li><a href="#themes" data-drawer-link data-i18n="nav.themes">阅读主题</a></li>
+        <li><a href="#workbench" data-drawer-link data-i18n="nav.workbench">文档工作台</a></li>
+        <li><a href="#engines" data-drawer-link data-i18n="nav.engines">模型与缓存</a></li>
+        <li><a href="#download" data-drawer-link data-i18n="nav.download">下载</a></li>
+        <li><a href="#faq" data-drawer-link data-i18n="nav.faq">常见问题</a></li>
+      </ul>
+    </nav>
+
+    <main id="top">
+      <!-- ==================== OPENING HERO: CENTERED MONUMENTAL + WIDE STAGE ==================== -->
+      <section class="hero" aria-labelledby="hero-heading">
+        <div class="container">
+          <div class="hero__head">
+            <h1 id="hero-heading" class="hero__title" data-i18n="hero.title">
+              文档只译一次，版面随时重排。
+            </h1>
+            <p class="hero__sub" data-i18n="hero.lead">
+              为 Windows 与 macOS 打造的开源桌面双语翻译器。译完即缓存在本地，零额外请求自由切换四种阅读版面。
+            </p>
+            <div class="hero__action">
+              <a
+                class="cta"
+                href="https://github.com/Heavenyygq/folio-translate/releases/download/v0.1.0/Folio.Translate_0.1.0_x64-setup.exe"
+                id="hero-cta"
+                data-release-link="nsis"
+                data-i18n="hero.primary"
+              >下载 Windows 完整版</a>
+            </div>
+          </div>
+
+          <div class="proof-wrap">
+            <div class="workbench-stage" aria-label="交互式双语排版演示">
+              <div class="tricolor-stripe" aria-hidden="true"></div>
+            <div class="workbench-stage__bar">
+              <div class="workbench-stage__meta">
+                <label class="visually-hidden" for="sample-select" data-i18n="composer.sampleLabel">切换示例文档</label>
+                <select class="sample-select" id="sample-select" aria-label="切换示例文档">
+                  <option value="md" data-i18n="composer.sampleMd">samples/folio-sample.md (Markdown)</option>
+                  <option value="pdf" data-i18n="composer.samplePdf">attention-notes.pdf (技术论文)</option>
+                  <option value="pptx" data-i18n="composer.samplePptx">launch-deck.pptx (演示文稿)</option>
+                </select>
+              </div>
+              <div class="workbench-stage__controls">
+                <div class="segmented" role="tablist" aria-label="双语排版模式">
+                  <button type="button" class="segmented__item" role="tab" aria-selected="true" data-layout-btn="side_by_side" data-i18n="composer.side">左右对照</button>
+                  <button type="button" class="segmented__item" role="tab" aria-selected="false" data-layout-btn="top_bottom" data-i18n="composer.top">上下对照</button>
+                  <button type="button" class="segmented__item" role="tab" aria-selected="false" data-layout-btn="alternating_pages" data-i18n="composer.alt">交替分页</button>
+                  <button type="button" class="segmented__item" role="tab" aria-selected="false" data-layout-btn="translated_only" data-i18n="composer.only">仅译文</button>
+                </div>
+                <label class="switch">
+                  <input type="checkbox" id="swap-order-toggle" />
+                  <span data-i18n="composer.swapLabel">译文在前</span>
+                </label>
+              </div>
+            </div>
+
+            <div class="workbench-stage__canvas">
+              <div class="doc-grid" id="composer-grid" data-layout="side_by_side" data-order="source_first">
+                <article class="doc-pane doc-pane--source" id="col-source">
+                  <p class="doc-pane__title" id="source-title">The Craft of Clear Translation</p>
+                  <p class="doc-pane__text" id="source-body">
+                    A good translation preserves not only the meaning of each sentence, but also the rhythm, structure, and hierarchy of the original document.
+                  </p>
+                  <blockquote class="doc-pane__quote" id="source-quote">
+                    Translate once into a clean bilingual structure, then switch reading layouts locally without extra requests.
+                  </blockquote>
+                </article>
+                <article class="doc-pane doc-pane--target" id="col-target">
+                  <p class="doc-pane__title" id="target-title">清晰翻译的工艺</p>
+                  <p class="doc-pane__text" id="target-body">
+                    一份好的译本不仅准确传达句意，更完整保留原文的节奏、结构与版面层级。
+                  </p>
+                  <blockquote class="doc-pane__quote" id="target-quote">
+                    一次翻译即可生成清晰的本地双语结构，随后无需再次请求模型，即可在本地自由切换阅读版面。
+                  </blockquote>
+                </article>
+              </div>
+            </div>
+
+            <div class="workbench-stage__foot">
+              <span data-i18n="composer.footNote">切换版面与顺序均由 Rust 在本地即时重组，无需重新调用模型。</span>
+              <div class="workbench-stage__foot-right">
+                <strong class="tabular" data-i18n="composer.zeroTokens">0 额外 Token 消耗</strong>
+                <button type="button" class="action-link" id="export-demo-btn" data-i18n="composer.exportBtn">
+                  导出当前版面 (.html)
+                </button>
+              </div>
+            </div>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- ==================== FULL-BLEED DARK STAGE: 5 CURATED THEMES ==================== -->
+      <section class="theme-stage" id="themes" aria-labelledby="themes-heading">
+        <div class="container">
+          <div class="theme-stage__head">
+            <div>
+              <h2 id="themes-heading" data-i18n="themes.title">
+                五套策展阅读主题，随长文心境切换。
+              </h2>
+              <p class="theme-stage__intro" data-i18n="themes.intro">
+                从透光液态玻璃到手工牛皮纸与印刷海报，每套主题都独立调校了字体、圆角与对比度。
+              </p>
+            </div>
+            <div class="segmented segmented--dark" role="tablist" aria-label="Folio 阅读主题">
+              <button type="button" class="segmented__item" role="tab" aria-selected="true" data-theme-tab="poster" data-i18n="themes.poster">港风海报</button>
+              <button type="button" class="segmented__item" role="tab" aria-selected="false" data-theme-tab="liquid" data-i18n="themes.liquid">液态玻璃</button>
+              <button type="button" class="segmented__item" role="tab" aria-selected="false" data-theme-tab="parchment" data-i18n="themes.parchment">牛皮纸</button>
+              <button type="button" class="segmented__item" role="tab" aria-selected="false" data-theme-tab="dark" data-i18n="themes.dark">暗夜玻璃</button>
+              <button type="button" class="segmented__item" role="tab" aria-selected="false" data-theme-tab="hifi" data-i18n="themes.hifi">复古随身听</button>
+            </div>
+          </div>
+
+          <div class="theme-stage__frame" id="theme-stage-frame" role="button" tabindex="0" aria-label="点击放大查看当前主题高清截图">
+            <img
+              id="theme-preview-img"
+              src="./assets/app-theme-poster.png"
+              width="2040"
+              height="1275"
+              alt="Folio Translate 港风海报主题实机界面截图"
+            />
+          </div>
+
+          <div class="theme-stage__caption">
+            <div>
+              <strong id="theme-preview-title" data-i18n="themes.poster">港风海报</strong>
+              <span id="theme-desc" data-i18n="themes.posterDesc">
+                80/90 年代港日印刷海报风格，粗黑描边、朱红与钴蓝撞色，视觉层次鲜明利落。
+              </span>
+            </div>
+            <button type="button" class="stage-zoom-btn" id="open-lightbox-btn" data-i18n="themes.zoomBtn">
+              高清大图预览
+            </button>
+          </div>
+        </div>
+      </section>
+
+      <!-- ==================== WORKBENCH & FORMATS ==================== -->
+      <section class="section" id="workbench" aria-labelledby="workbench-heading">
+        <div class="container section__grid">
+          <div class="section__copy">
+            <h2 id="workbench-heading" data-i18n="workbench.title">
+              完整保留原版面，导出无需重复计费。
+            </h2>
+            <p data-i18n="workbench.intro">
+              拖入 PDF、Word、PowerPoint 或 Markdown 文档后，Folio 会将结构与双语段落缓存在本地，随时重组为四种版面并直接导出。
+            </p>
+            <ul class="feature-list">
+              <li>
+                <h3 data-i18n="workbench.pdfHead">PDF 原版面还原</h3>
+                <p data-i18n="workbench.pdf">接入 BabelDOC 保版面引擎与 lopdf 本地拼页，保留双栏、数学公式与复杂表格。</p>
+              </li>
+              <li>
+                <h3 data-i18n="workbench.officeHead">Word 与 PowerPoint 原生解析</h3>
+                <p data-i18n="workbench.office">基于 zip 与 quick-xml 解析 OOXML 节点，内置实时预览并保持原有样式层级。</p>
+              </li>
+              <li>
+                <h3 data-i18n="workbench.mdHead">Markdown 语法树精准切分</h3>
+                <p data-i18n="workbench.md">使用 pulldown-cmark 切分段落，代码块、引用与表格结构不受破坏。</p>
+              </li>
+            </ul>
+          </div>
+
+          <figure class="media-figure">
+            <div class="media-figure__wrap">
+              <img
+                src="./assets/app-theme-liquid.png"
+                width="2040"
+                height="1275"
+                alt="Folio Translate 液态玻璃主题下的文档工作台实机截图"
+                loading="lazy"
+              />
+            </div>
+            <figcaption data-i18n="workbench.caption">
+              Folio Translate 实机工作台：左侧任务历史与主题栏，右侧文档双语预览与导出面板。
+            </figcaption>
+          </figure>
+        </div>
+      </section>
+
+      <!-- ==================== PROVIDERS & LOCAL RESILIENCE ==================== -->
+      <section class="section" id="engines" aria-labelledby="engines-heading">
+        <div class="container section__grid section__grid--even">
+          <div class="section__copy">
+            <h2 id="engines-heading" data-i18n="engines.title">
+              自由连接云端账号或本地离线模型。
+            </h2>
+            <p data-i18n="engines.intro">
+              可直接通过 OAuth 登录 ChatGPT，填写 OpenAI 或 Gemini 密钥，或接入本地 Ollama 与 LM Studio。所有译文段落都会写入本地 SQLite，断网或中断后瞬间续译。
+            </p>
+            <ul class="feature-list">
+              <li>
+                <h3 data-i18n="engines.cacheTitle">本地 SQLite 段落去重缓存</h3>
+                <p data-i18n="engines.cacheDesc">内置 rusqlite 按模型、语言与规范化文本生成 SHA-256 键，跳过重复片段。</p>
+              </li>
+              <li>
+                <h3 data-i18n="engines.rateTitle">长文档温和令牌桶限流</h3>
+                <p data-i18n="engines.rateDesc">通过 Rust governor 平滑控制并发请求速率，整本论文翻译不易触发 429。</p>
+              </li>
+            </ul>
+          </div>
+
+          <div>
+            <table class="spec-table">
+              <thead>
+                <tr>
+                  <th data-i18n="engines.colProvider">引擎 / 本地组件</th>
+                  <th data-i18n="engines.colRole">能力说明</th>
+                  <th class="num" data-i18n="engines.colMode">运行方式</th>
+                </tr>
+              </thead>
+              <tbody>
+                <tr>
+                  <td>ChatGPT OAuth</td>
+                  <td data-i18n="engines.rowOauth">OAuth 2.0 PKCE 本地回环授权登录</td>
+                  <td class="num">Cloud</td>
+                </tr>
+                <tr>
+                  <td>OpenAI / Gemini</td>
+                  <td data-i18n="engines.rowApi">自定义模型与并发速率配置</td>
+                  <td class="num">API</td>
+                </tr>
+                <tr>
+                  <td>Ollama / LM Studio</td>
+                  <td data-i18n="engines.rowLocal">兼容 OpenAI 接口的本地推理服务</td>
+                  <td class="num">Local</td>
+                </tr>
+                <tr>
+                  <td>rusqlite + governor</td>
+                  <td data-i18n="engines.rowCache">本地 SQLite 缓存与令牌桶限流器</td>
+                  <td class="num">Rust</td>
+                </tr>
+                <tr>
+                  <td>BabelDOC</td>
+                  <td data-i18n="engines.rowBabel">PDF 原版面还原翻译引擎</td>
+                  <td class="num">Sidecar</td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
+        </div>
+      </section>
+
+      <!-- ==================== DOWNLOAD & QUICK START ==================== -->
+      <section class="section" id="download" aria-labelledby="download-heading">
+        <div class="container section__grid">
+          <div class="section__copy">
+            <h2 id="download-heading" data-i18n="download.title">
+              下载桌面安装包，或从源码构建。
+            </h2>
+            <p data-i18n="download.intro">
+              提供开箱即用的 Windows 安装包（通过 GitHub Releases 分发），macOS 与开发者可直接拉取源码本地运行或打包。
+            </p>
+
+            <div class="dl-row">
+              <a
+                class="cta"
+                href="https://github.com/Heavenyygq/folio-translate/releases/download/v0.1.0/Folio.Translate_0.1.0_x64-setup.exe"
+                data-release-link="nsis"
+                data-i18n="download.nsisBtn"
+              >下载 Windows 完整版</a>
+              <a
+                class="text-link"
+                href="https://github.com/Heavenyygq/folio-translate/releases/download/v0.1.0/Folio.Translate_0.1.0_x64_en-US.msi"
+                data-release-link="msi"
+                data-i18n="download.msiBtn"
+              >MSI 轻量版 (9.21 MB)</a>
+              <a
+                class="text-link"
+                href="https://github.com/Heavenyygq/folio-translate"
+                data-release-link="repo"
+                data-i18n="download.repoBtn"
+              >GitHub 仓库</a>
+            </div>
+
+            <table class="spec-table">
+              <thead>
+                <tr>
+                  <th data-i18n="download.colFile">安装包 / 平台</th>
+                  <th data-i18n="download.colNotes">说明</th>
+                  <th class="num" data-i18n="download.colSize">体积</th>
+                </tr>
+              </thead>
+              <tbody>
+                <tr>
+                  <td>Windows Setup (.exe)</td>
+                  <td data-i18n="download.nsisNote">包含完整运行环境与 BabelDOC 支持</td>
+                  <td class="num">150.6&nbsp;MB</td>
+                </tr>
+                <tr>
+                  <td>Windows MSI (.msi)</td>
+                  <td data-i18n="download.msiNote">标准桌面安装包，按需安装 BabelDOC</td>
+                  <td class="num">9.21&nbsp;MB</td>
+                </tr>
+                <tr>
+                  <td>macOS (Apple / Intel)</td>
+                  <td data-i18n="download.macNote">通过 Rustup 与 Xcode CLI 源码构建</td>
+                  <td class="num">Source</td>
+                </tr>
+              </tbody>
+            </table>
+
+            <div class="cli">
+              <div class="cli__head">
+                <div class="segmented segmented--dark" role="tablist" aria-label="安装与构建平台">
+                  <button type="button" class="segmented__item" role="tab" aria-selected="true" data-platform-tab="dev" data-i18n="download.tabDev">快速预览</button>
+                  <button type="button" class="segmented__item" role="tab" aria-selected="false" data-platform-tab="win" data-i18n="download.tabWin">Windows 构建</button>
+                  <button type="button" class="segmented__item" role="tab" aria-selected="false" data-platform-tab="mac" data-i18n="download.tabMac">macOS 构建</button>
+                </div>
+                <button type="button" class="cli__copy" id="copy-cli-btn" data-i18n="download.copy">复制命令</button>
+              </div>
+              <pre id="cli-code">npm install
+npm run dev          # http://localhost:1420
+npm run tauri dev    # Tauri v2 + Rust desktop</pre>
+            </div>
+          </div>
+
+          <figure class="media-figure">
+            <div class="media-figure__wrap">
+              <img
+                src="./assets/app-theme-parchment.png"
+                width="2040"
+                height="1275"
+                alt="Folio Translate 手工牛皮纸主题实机界面，展示书卷宋体与双语译文"
+                loading="lazy"
+              />
+            </div>
+            <figcaption data-i18n="download.caption">
+              手工牛皮纸（Parchment）主题实机截图，呈现纸本阅读质感。
+            </figcaption>
+          </figure>
+        </div>
+      </section>
+
+      <!-- ==================== FAQ ==================== -->
+      <section class="section" id="faq" aria-labelledby="faq-heading">
+        <div class="container section__grid">
+          <div class="section__copy">
+            <h2 id="faq-heading" data-i18n="faq.title">
+              常见疑问与使用说明。
+            </h2>
+            <p data-i18n="faq.intro">
+              关于开源授权、零重复计费机制、PDF 保版面依赖与本地隐私保护的直接解答。
+            </p>
+          </div>
+
+          <div class="faq-list">
+            <details class="faq-item" open>
+              <summary data-i18n="faq.q1">切换四种双语版面或导出时，会再次消耗模型额度吗？</summary>
+              <div class="faq-item__body" data-i18n="faq.a1">
+                不会。文档完成首次翻译后，所有双语段落与版面结构都会保存在本地缓存目录中。无论是切换仅译文、左右对照、上下对照、交替分页，还是互换原文与译文顺序，均由 Rust 在本地毫秒级重组，额外 Token 消耗为 0。
+              </div>
+            </details>
+            <details class="faq-item">
+              <summary data-i18n="faq.q2">Folio 本身收费吗？可以完全离线使用吗？</summary>
+              <div class="faq-item__body" data-i18n="faq.a2">
+                Folio Translate 采用 MIT 协议完全开源免费。你可以直接使用本地 Ollama、LM Studio 或 vLLM 等兼容 OpenAI 接口的模型，实现全程断网离线翻译；也可以按需接入自己的 ChatGPT OAuth、OpenAI API 或 Google Gemini。
+              </div>
+            </details>
+            <details class="faq-item">
+              <summary data-i18n="faq.q3">Windows 完整版（.exe）与轻量版（.msi）有什么区别？</summary>
+              <div class="faq-item__body" data-i18n="faq.a3">
+                Windows 完整版（150.6 MB）已打包 PDF 原版面还原引擎 BabelDOC 所需的运行环境，安装后开箱即可翻译复杂 PDF；轻量版（9.21 MB）体积小巧，适合主要翻译 Word、PPT、Markdown 或希望通过 uv tool install babeldoc 自行管理环境的用户。
+              </div>
+            </details>
+            <details class="faq-item">
+              <summary data-i18n="faq.q4">翻译几百页长文档时中途断网或触发限流怎么办？</summary>
+              <div class="faq-item__body" data-i18n="faq.a4">
+                内置的 rusqlite 会按模型、语种和文本 SHA-256 哈希实时持久化每一段译文；重新开始任务时会自动命中缓存并从断点续译。同时 Rust governor 令牌桶限流器会平滑请求频率，大幅降低 429 报错概率。
+              </div>
+            </details>
+            <details class="faq-item">
+              <summary data-i18n="faq.q5">我的文档内容与 API 密钥会经过第三方服务器吗？</summary>
+              <div class="faq-item__body" data-i18n="faq.a5">
+                不会。Folio 是纯本地桌面应用，API 密钥与 OAuth 凭据保存在系统原生 keyring 中，翻译请求直接发往你配置的模型服务商或本机推理端口，没有任何中间代理服务器。
+              </div>
+            </details>
+          </div>
+        </div>
+      </section>
+    </main>
+
+    <footer class="footer">
+      <div class="tricolor-stripe" aria-hidden="true" style="margin-bottom: var(--space-6);"></div>
+      <div class="container">
+        <div class="footer__grid">
+          <div>
+            <p class="footer__brand">Folio Translate</p>
+            <p class="footer__desc" data-i18n="footer.desc">
+              开源跨平台桌面双语文档翻译器。一次翻译，自由排布与导出，数据与缓存完全掌握在本地。
+            </p>
+          </div>
+          <div class="footer__col">
+            <h3 data-i18n="footer.navHead">页面导航</h3>
+            <ul class="footer__list">
+              <li><a href="#themes" data-i18n="nav.themes">阅读主题</a></li>
+              <li><a href="#workbench" data-i18n="nav.workbench">文档工作台</a></li>
+              <li><a href="#engines" data-i18n="nav.engines">模型与缓存</a></li>
+              <li><a href="#download" data-i18n="nav.download">下载</a></li>
+              <li><a href="#faq" data-i18n="nav.faq">常见问题</a></li>
+              <li><a href="https://github.com/Heavenyygq/folio-translate" data-release-link="repo" data-i18n="download.repoBtn">GitHub 仓库</a></li>
+            </ul>
+          </div>
+          <div class="footer__col">
+            <h3 data-i18n="footer.stackHead">开源技术栈</h3>
+            <ul class="footer__list">
+              <li>Tauri v2 + Rust</li>
+              <li>React 19 + TypeScript</li>
+              <li>rusqlite + governor + lopdf</li>
+              <li>BabelDOC + pdfjs-dist</li>
+            </ul>
+          </div>
+        </div>
+        <div class="footer__bottom">
+          <span data-i18n="footer.license">MIT 开源协议发布</span>
+          <span class="tabular">Folio Translate v0.1.0</span>
+        </div>
+      </div>
+    </footer>
+
+    <!-- Native High-Res Screenshot Lightbox -->
+    <dialog class="lightbox" id="theme-lightbox" aria-labelledby="lightbox-title">
+      <div class="lightbox__bar">
+        <span class="lightbox__title" id="lightbox-title">港风海报</span>
+        <div class="lightbox__controls">
+          <button type="button" class="stage-zoom-btn" id="lightbox-prev" data-i18n="lightbox.prev">上一套</button>
+          <button type="button" class="stage-zoom-btn" id="lightbox-next" data-i18n="lightbox.next">下一套</button>
+          <button type="button" class="stage-zoom-btn" id="lightbox-close" data-i18n="lightbox.close">关闭</button>
+        </div>
+      </div>
+      <div class="lightbox__body">
+        <img id="lightbox-img" src="./assets/app-theme-poster.png" width="2040" height="1275" alt="" />
+      </div>
+    </dialog>
+
+    <!-- Accessible Toast Notification -->
+    <div class="toast" id="toast" role="status" aria-live="polite"></div>
+
+    <script type="module" src="./main.js"></script>
+  </body>
+</html>

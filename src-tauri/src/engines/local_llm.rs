@@ -1,0 +1,764 @@
+use std::{
+    fs,
+    io::{self, Write},
+    net::TcpListener,
+    path::Path,
+    process::{Child, Command, Stdio},
+    sync::Mutex,
+    time::{Duration, Instant},
+};
+
+use reqwest::Client;
+use serde::{Deserialize, Serialize};
+use sha2::{Digest, Sha256};
+use tauri::{AppHandle, Emitter, State};
+use tokio::io::AsyncWriteExt;
+
+use crate::commands::AppState;
+
+const PREFERRED_PORT: u16 = 18434;
+const ENGINE_NAME: &str = "llama-server.exe";
+const DOMESTIC: &str = "国内通道";
+const OVERSEAS: &str = "海外通道";
+const RELEASES_URL: &str = "https://api.github.com/repos/ggml-org/llama.cpp/releases?per_page=10";
+const FALLBACK_ENGINE_URL: &str = "https://github.com/ggml-org/llama.cpp/releases/download/b12948/llama-b12948-bin-win-cpu-x64.zip";
+const FALLBACK_ENGINE_SHA: &str =
+    "44f151f8bce9b3915fb7a0fa557f22c4498b7c1f307ab94e10910e25a9cddcd1";
+
+#[cfg(all(target_os = "windows", target_arch = "x86_64", target_env = "msvc"))]
+const RUNTIME_DLLS: &[(&str, &[u8])] = include!(concat!(env!("OUT_DIR"), "/llama_runtime.rs"));
+#[cfg(not(all(target_os = "windows", target_arch = "x86_64", target_env = "msvc")))]
+const RUNTIME_DLLS: &[(&str, &[u8])] = &[];
+
+#[derive(Clone, Copy, Deserialize, PartialEq, Serialize)]
+pub enum LocalLlmPresetId {
+    #[serde(rename = "qwen3.5-2b")]
+    Qwen2b,
+    #[serde(rename = "qwen3.5-4b")]
+    Qwen4b,
+}
+
+const PRESETS: [LocalLlmPresetId; 2] = [LocalLlmPresetId::Qwen2b, LocalLlmPresetId::Qwen4b];
+
+impl LocalLlmPresetId {
+    fn id(self) -> &'static str {
+        match self {
+            Self::Qwen2b => "qwen3.5-2b",
+            Self::Qwen4b => "qwen3.5-4b",
+        }
+    }
+
+    fn file(self) -> &'static str {
+        match self {
+            Self::Qwen2b => "Qwen3.5-2B-Q4_K_M.gguf",
+            Self::Qwen4b => "Qwen3.5-4B-Q4_K_M.gguf",
+        }
+    }
+
+    fn download(self) -> (&'static str, u64, &'static str) {
+        match self {
+            Self::Qwen2b => (
+                "unsloth/Qwen3.5-2B-GGUF",
+                1_280_835_840,
+                "aaf42c8b7c3cab2bf3d69c355048d4a0ee9973d48f16c731c0520ee914699223",
+            ),
+            Self::Qwen4b => (
+                "unsloth/Qwen3.5-4B-GGUF",
+                2_740_937_888,
+                "00fe7986ff5f6b463e62455821146049db6f9313603938a70800d1fb69ef11a4",
+            ),
+        }
+    }
+
+    fn cached(self, root: &Path) -> bool {
+        fs::metadata(root.join(self.file()))
+            .is_ok_and(|meta| meta.is_file() && meta.len() == self.download().1)
+    }
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct LocalLlmStatus {
+    installed: bool,
+    running: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    active_model_id: Option<LocalLlmPresetId>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    base_url: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    model_file_bytes: Option<u64>,
+    message: &'static str,
+}
+
+#[derive(Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+struct LocalLlmProgressEvent<'a> {
+    stage: &'static str,
+    percent: f64,
+    downloaded_bytes: u64,
+    total_bytes: u64,
+    message: &'a str,
+}
+
+fn progress(
+    app: &AppHandle,
+    stage: &'static str,
+    percent: f64,
+    bytes: u64,
+    total: u64,
+    message: &str,
+) {
+    let _ = app.emit(
+        "llm:progress",
+        LocalLlmProgressEvent {
+            stage,
+            percent,
+            downloaded_bytes: bytes,
+            total_bytes: total,
+            message,
+        },
+    );
+}
+
+#[derive(Default)]
+pub struct LocalLlm {
+    operation: tokio::sync::Mutex<()>,
+    process: Mutex<ProcessState>,
+}
+
+#[derive(Default)]
+struct ProcessState {
+    server: Option<Server>,
+    exiting: bool,
+}
+
+struct Server {
+    child: Child,
+    preset: LocalLlmPresetId,
+    port: u16,
+    ready: bool,
+}
+
+impl Drop for Server {
+    fn drop(&mut self) {
+        if self.child.kill().is_ok() {
+            let _ = self.child.wait();
+        }
+    }
+}
+
+impl LocalLlm {
+    pub fn shutdown(&self) {
+        let mut process = self.process.lock().unwrap_or_else(|err| err.into_inner());
+        process.exiting = true;
+        process.server = None;
+    }
+
+    fn status(&self, root: &Path) -> LocalLlmStatus {
+        let mut process = self.process.lock().unwrap_or_else(|err| err.into_inner());
+        if process
+            .server
+            .as_mut()
+            .is_some_and(|server| server.ready && matches!(server.child.try_wait(), Ok(Some(_))))
+        {
+            process.server = None;
+        }
+        let server = process.server.as_ref().filter(|server| server.ready);
+        let active_model_id = server.map(|server| server.preset);
+        let running = server.is_some();
+        let cached =
+            active_model_id.or_else(|| PRESETS.into_iter().find(|preset| preset.cached(root)));
+        let installed = running || (engine_installed(&root.join("bin")) && cached.is_some());
+        LocalLlmStatus {
+            installed,
+            running,
+            active_model_id,
+            base_url: server.map(|server| format!("http://127.0.0.1:{}/v1", server.port)),
+            model_file_bytes: cached.map(|preset| preset.download().1),
+            message: if running {
+                "本地大模型已部署并运行中"
+            } else if installed {
+                "本地大模型已下载，服务未运行"
+            } else {
+                "点击一键部署，自动下载独立推理引擎与 Qwen3.5 本地大模型"
+            },
+        }
+    }
+}
+
+#[tauri::command]
+pub fn get_local_llm_status(state: State<'_, AppState>) -> LocalLlmStatus {
+    state
+        .local_llm
+        .status(&state.app_data_dir.join("local-llm"))
+}
+
+#[tauri::command]
+pub fn stop_local_llm(state: State<'_, AppState>) -> Result<LocalLlmStatus, String> {
+    let llm = &state.local_llm;
+    let _operation = llm
+        .operation
+        .try_lock()
+        .map_err(|_| "本地大模型正在部署，请稍候".to_owned())?;
+    llm.process
+        .lock()
+        .unwrap_or_else(|err| err.into_inner())
+        .server = None;
+    let mut status = llm.status(&state.app_data_dir.join("local-llm"));
+    status.message = "本地大模型服务已停止";
+    Ok(status)
+}
+
+#[tauri::command]
+pub async fn deploy_local_llm(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    preset_id: LocalLlmPresetId,
+) -> Result<LocalLlmStatus, String> {
+    let llm = &state.local_llm;
+    let _operation = llm
+        .operation
+        .try_lock()
+        .map_err(|_| "本地大模型正在部署，请稍候".to_owned())?;
+    let root = state.app_data_dir.join("local-llm");
+    match deploy(&app, llm, &root, preset_id).await {
+        Ok(()) => {
+            let status = llm.status(&root);
+            progress(&app, "ready", 100.0, 0, 0, status.message);
+            Ok(status)
+        }
+        Err(error) => {
+            progress(&app, "error", 0.0, 0, 0, &error);
+            Err(error)
+        }
+    }
+}
+
+async fn deploy(
+    app: &AppHandle,
+    llm: &LocalLlm,
+    root: &Path,
+    preset: LocalLlmPresetId,
+) -> Result<(), String> {
+    if !cfg!(all(target_os = "windows", target_arch = "x86_64")) {
+        return Err("本地大模型一键部署目前支持 Windows x64".into());
+    }
+    let status = llm.status(root);
+    if status.active_model_id == Some(preset) {
+        return Ok(());
+    }
+    fs::create_dir_all(root).map_err(|_| "无法创建模型文件夹，请检查存储权限后重试")?;
+    let client = Client::builder()
+        .user_agent("Folio-Translate")
+        .connect_timeout(Duration::from_secs(10))
+        .read_timeout(Duration::from_secs(30))
+        .build()
+        .map_err(|_| "无法准备下载，请重新打开应用后重试")?;
+    if !engine_installed(&root.join("bin")) {
+        install_engine(app, &client, root).await?;
+    }
+    if !preset.cached(root) {
+        let (repo, size, sha) = preset.download();
+        let file = preset.file();
+        let channels = [
+            (
+                format!("https://www.modelscope.cn/models/{repo}/resolve/master/{file}"),
+                DOMESTIC,
+            ),
+            (
+                format!("https://hf-mirror.com/{repo}/resolve/main/{file}?download=true"),
+                DOMESTIC,
+            ),
+            (
+                format!("https://huggingface.co/{repo}/resolve/main/{file}?download=true"),
+                OVERSEAS,
+            ),
+        ];
+        fetch_from_channels(
+            app,
+            &client,
+            root,
+            "model",
+            " Qwen3.5 模型",
+            channels,
+            size,
+            sha,
+        )
+        .await?
+        .persist(root.join(file))
+        .map_err(|_| "无法保存模型，请检查磁盘空间和存储权限后重试")?;
+    }
+
+    progress(app, "starting", 0.0, 0, 0, "正在启动本地大模型服务");
+    let health_client = Client::builder()
+        .no_proxy()
+        .timeout(Duration::from_secs(2))
+        .build()
+        .map_err(|_| "无法检查本地大模型是否已启动，请重新打开应用后重试")?;
+    start_server(llm, root, preset)?;
+    if let Err(error) = wait_until_ready(llm, &health_client).await {
+        llm.process
+            .lock()
+            .unwrap_or_else(|err| err.into_inner())
+            .server = None;
+        return Err(format!(
+            "{error}。日志：{}",
+            root.join("llama-server.log").display()
+        ));
+    }
+    Ok(())
+}
+
+#[derive(Deserialize)]
+struct Release {
+    assets: Vec<Asset>,
+}
+
+#[derive(Deserialize)]
+struct Asset {
+    name: String,
+    browser_download_url: String,
+    size: u64,
+    digest: Option<String>,
+}
+
+async fn find_engine(client: &Client) -> Option<Asset> {
+    let releases: Vec<Release> = client
+        .get(RELEASES_URL)
+        .timeout(Duration::from_secs(12))
+        .send()
+        .await
+        .ok()?
+        .error_for_status()
+        .ok()?
+        .json()
+        .await
+        .ok()?;
+    releases
+        .into_iter()
+        .flat_map(|release| release.assets)
+        .find(|asset| {
+            asset.name.ends_with("-bin-win-cpu-x64.zip")
+                && asset.size > 0
+                && asset
+                    .browser_download_url
+                    .starts_with("https://github.com/ggml-org/llama.cpp/releases/download/")
+                && asset
+                    .digest
+                    .as_deref()
+                    .is_some_and(|digest| digest.starts_with("sha256:"))
+        })
+}
+
+fn engine_installed(bin: &Path) -> bool {
+    [ENGINE_NAME, "llama.dll", "ggml.dll"]
+        .into_iter()
+        .all(|file| bin.join(file).is_file())
+        && RUNTIME_DLLS
+            .iter()
+            .all(|(name, _)| bin.join(name).is_file())
+}
+
+async fn install_engine(app: &AppHandle, client: &Client, root: &Path) -> Result<(), String> {
+    progress(app, "engine", 0.0, 0, 0, "正在准备下载推理引擎");
+    let latest = find_engine(client).await;
+    let fallback = Download {
+        url: FALLBACK_ENGINE_URL,
+        size: 25_587_144,
+        sha: FALLBACK_ENGINE_SHA,
+    };
+    let download = latest
+        .as_ref()
+        .and_then(|asset| {
+            Some(Download {
+                url: &asset.browser_download_url,
+                size: asset.size,
+                sha: asset.digest.as_deref()?.strip_prefix("sha256:")?,
+            })
+        })
+        .unwrap_or(fallback);
+    let zip = match download.fetch_engine(app, client, root).await {
+        Err(_) if download.url != fallback.url => fallback.fetch_engine(app, client, root).await,
+        result => result,
+    }?;
+    progress(app, "engine", 100.0, 0, 0, "正在解压推理引擎");
+    let root = root.to_owned();
+    tokio::task::spawn_blocking(move || extract_engine(&zip, &root))
+        .await
+        .map_err(|_| "解压推理引擎时意外中断，请重试".to_owned())?
+        .map_err(|_| "无法解压推理引擎，请检查磁盘空间和存储权限后重试".to_owned())
+}
+
+fn extract_engine(zip: &Path, root: &Path) -> io::Result<()> {
+    let mut archive = zip::ZipArchive::new(fs::File::open(zip)?)?;
+    let staging = tempfile::tempdir_in(root)?;
+    for index in 0..archive.len() {
+        let mut entry = archive.by_index(index)?;
+        let Some(name) = entry
+            .enclosed_name()
+            .and_then(|path| path.file_name()?.to_str().map(str::to_owned))
+        else {
+            continue;
+        };
+        if entry.is_file() && (name == ENGINE_NAME || name.to_ascii_lowercase().ends_with(".dll")) {
+            let mut file = fs::File::create_new(staging.path().join(name))?;
+            io::copy(&mut entry, &mut file)?;
+        }
+    }
+    for (name, bytes) in RUNTIME_DLLS {
+        fs::File::create(staging.path().join(name))?.write_all(bytes)?;
+    }
+    if !engine_installed(staging.path()) {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidData,
+            "llama-server.exe or DLLs missing",
+        ));
+    }
+    let bin = root.join("bin");
+    if !bin.exists() {
+        return fs::rename(staging.path(), bin);
+    }
+    for entry in fs::read_dir(staging.path())? {
+        let entry = entry?;
+        if entry.file_name() != ENGINE_NAME {
+            fs::rename(entry.path(), bin.join(entry.file_name()))?;
+        }
+    }
+    fs::rename(staging.path().join(ENGINE_NAME), bin.join(ENGINE_NAME))
+}
+
+#[derive(Clone, Copy)]
+struct Download<'a> {
+    url: &'a str,
+    size: u64,
+    sha: &'a str,
+}
+
+impl Download<'_> {
+    async fn fetch_engine(
+        self,
+        app: &AppHandle,
+        client: &Client,
+        root: &Path,
+    ) -> Result<tempfile::TempPath, String> {
+        let url = self.url;
+        let channels = [
+            (format!("https://ghfast.top/{url}"), DOMESTIC),
+            (format!("https://gh-proxy.com/{url}"), DOMESTIC),
+            (url.to_owned(), OVERSEAS),
+        ];
+        fetch_from_channels(
+            app,
+            client,
+            root,
+            "engine",
+            "推理引擎",
+            channels,
+            self.size,
+            self.sha,
+        )
+        .await
+    }
+
+    async fn fetch(
+        self,
+        client: &Client,
+        root: &Path,
+        stage: &'static str,
+        report: impl Fn(u64),
+    ) -> Result<tempfile::TempPath, &'static str> {
+        report(0);
+        let (file, part) = tempfile::Builder::new()
+            .prefix(stage)
+            .suffix(".part")
+            .tempfile_in(root)
+            .map_err(|_| "无法创建下载文件，请检查磁盘空间和存储权限")?
+            .into_parts();
+        let mut file = tokio::fs::File::from_std(file);
+        let mut hash = Sha256::new();
+        let mut bytes = 0;
+        let mut updated = Instant::now();
+        // Keep individual CDN requests bounded for multi-gigabyte GGUF files.
+        let ranged = stage == "model";
+        while bytes < self.size {
+            let mut end = if ranged {
+                (bytes + 128 * 1024 * 1024).min(self.size)
+            } else {
+                self.size
+            };
+            let mut request = client.get(self.url);
+            if ranged {
+                request =
+                    request.header(reqwest::header::RANGE, format!("bytes={bytes}-{}", end - 1));
+            }
+            let mut response = request
+                .send()
+                .await
+                .and_then(reqwest::Response::error_for_status)
+                .map_err(|_| "无法连接下载服务，请检查网络连接")?;
+            if ranged && bytes == 0 && response.status() == reqwest::StatusCode::OK {
+                // The server ignored the first Range header and sent the whole file.
+                end = self.size;
+            } else if ranged {
+                let expected = format!("bytes {bytes}-{}/{}", end - 1, self.size);
+                let actual = response
+                    .headers()
+                    .get(reqwest::header::CONTENT_RANGE)
+                    .and_then(|value| value.to_str().ok());
+                if response.status() != reqwest::StatusCode::PARTIAL_CONTENT
+                    || actual != Some(&expected)
+                {
+                    return Err("收到的模型文件不完整");
+                }
+            }
+            while let Some(chunk) = response
+                .chunk()
+                .await
+                .map_err(|_| "下载意外中断，请检查网络连接")?
+            {
+                bytes += chunk.len() as u64;
+                if bytes > end {
+                    return Err("收到的文件大小不正确");
+                }
+                hash.update(&chunk);
+                file.write_all(&chunk)
+                    .await
+                    .map_err(|_| "无法写入下载文件，请检查磁盘空间和存储权限")?;
+                if bytes < self.size && updated.elapsed() >= Duration::from_millis(250) {
+                    report(bytes);
+                    updated = Instant::now();
+                }
+            }
+            if bytes != end {
+                return Err("收到的文件不完整");
+            }
+        }
+        if hex::encode(hash.finalize()) != self.sha {
+            return Err("收到的文件未通过完整性检查");
+        }
+        file.flush()
+            .await
+            .map_err(|_| "无法保存下载文件，请检查磁盘空间和存储权限")?;
+        drop(file);
+        report(bytes);
+        Ok(part)
+    }
+}
+
+async fn fetch_from_channels(
+    app: &AppHandle,
+    client: &Client,
+    root: &Path,
+    stage: &'static str,
+    item: &str,
+    channels: [(String, &str); 3],
+    size: u64,
+    sha: &str,
+) -> Result<tempfile::TempPath, String> {
+    let mut reason = "";
+    for (url, channel) in channels {
+        let message = format!("正在通过{channel}下载{item}");
+        let download = Download {
+            url: &url,
+            size,
+            sha,
+        };
+        match download
+            .fetch(client, root, stage, |bytes| {
+                progress(
+                    app,
+                    stage,
+                    bytes as f64 / size as f64 * 100.0,
+                    bytes,
+                    size,
+                    &message,
+                );
+            })
+            .await
+        {
+            Ok(part) => return Ok(part),
+            Err(error) => reason = error,
+        }
+    }
+    Err(format!(
+        "国内通道和海外通道均未能下载{item}。{reason}，请重试。"
+    ))
+}
+
+fn reserve_local_port() -> io::Result<TcpListener> {
+    for port in PREFERRED_PORT..=18450 {
+        if let Ok(listener) = TcpListener::bind(("127.0.0.1", port)) {
+            return Ok(listener);
+        }
+    }
+    TcpListener::bind(("127.0.0.1", 0))
+}
+
+fn start_server(llm: &LocalLlm, root: &Path, preset: LocalLlmPresetId) -> Result<(), String> {
+    let mut process = llm.process.lock().unwrap_or_else(|err| err.into_inner());
+    if process.exiting {
+        return Err("应用正在退出".into());
+    }
+    process.server = None;
+    let listener = reserve_local_port().map_err(|_| "无法为本地大模型分配端口，请重试")?;
+    let port = listener
+        .local_addr()
+        .map_err(|_| "无法读取本地大模型端口，请重试")?
+        .port();
+    let bin = root.join("bin");
+    let log = fs::File::create(root.join("llama-server.log"))
+        .map_err(|_| "无法保存运行日志，请检查磁盘空间和存储权限后重试")?;
+    let mut command = Command::new(bin.join(ENGINE_NAME));
+    command
+        .current_dir(&bin)
+        .arg("--model")
+        .arg(root.join(preset.file()))
+        .args([
+            "--host",
+            "127.0.0.1",
+            "--port",
+            &port.to_string(),
+            "--ctx-size",
+            "4096",
+            "--reasoning",
+            "off",
+            "--alias",
+            preset.id(),
+        ])
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::from(log));
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        const CREATE_NO_WINDOW: u32 = 0x08000000;
+        command.creation_flags(CREATE_NO_WINDOW);
+    }
+    drop(listener);
+    let child = command.spawn().map_err(|_| "无法启动本地大模型，请重试")?;
+    process.server = Some(Server {
+        child,
+        preset,
+        port,
+        ready: false,
+    });
+    Ok(())
+}
+
+async fn wait_until_ready(llm: &LocalLlm, client: &Client) -> Result<(), String> {
+    let port = llm
+        .process
+        .lock()
+        .unwrap_or_else(|err| err.into_inner())
+        .server
+        .as_ref()
+        .ok_or("本地大模型服务已停止")?
+        .port;
+    let health_url = format!("http://127.0.0.1:{port}/health");
+    let deadline = Instant::now() + Duration::from_secs(120);
+    loop {
+        let healthy = client
+            .get(&health_url)
+            .send()
+            .await
+            .is_ok_and(|response| response.status() == reqwest::StatusCode::OK);
+        {
+            let mut process = llm.process.lock().unwrap_or_else(|err| err.into_inner());
+            let server = process.server.as_mut().ok_or("本地大模型服务已停止")?;
+            if server
+                .child
+                .try_wait()
+                .map_err(|_| "无法检查本地大模型的运行状态")?
+                .is_some()
+            {
+                return Err("本地大模型启动时意外退出".into());
+            }
+            if healthy {
+                server.ready = true;
+                return Ok(());
+            }
+        }
+        if Instant::now() >= deadline {
+            return Err("本地大模型启动时间过长，请重试".into());
+        }
+        tokio::time::sleep(Duration::from_millis(300)).await;
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use tokio::io::{AsyncBufReadExt, BufReader};
+
+    #[tokio::test]
+    async fn streams_full_response_to_first_range_and_checks_hash() {
+        let client = Client::builder()
+            .no_proxy()
+            .timeout(Duration::from_secs(3))
+            .build()
+            .unwrap();
+        let root = tempfile::tempdir().unwrap();
+        let expected = b"GGUF fixture";
+        let sha = hex::encode(Sha256::digest(expected));
+
+        for (body, valid) in [(expected, true), (b"GGUF altered", false)] {
+            let listener = tokio::net::TcpListener::bind(("127.0.0.1", 0))
+                .await
+                .unwrap();
+            let url = format!("http://{}", listener.local_addr().unwrap());
+            let server = tokio::spawn(async move {
+                let (socket, _) = listener.accept().await.unwrap();
+                let mut socket = BufReader::new(socket);
+                let mut saw_range = false;
+                let mut line = String::new();
+                loop {
+                    line.clear();
+                    assert_ne!(socket.read_line(&mut line).await.unwrap(), 0);
+                    if line == "\r\n" {
+                        break;
+                    }
+                    saw_range |= line.trim_end().eq_ignore_ascii_case("range: bytes=0-11");
+                }
+                assert!(saw_range);
+                let headers = format!(
+                    "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+                    body.len()
+                );
+                socket
+                    .get_mut()
+                    .write_all(headers.as_bytes())
+                    .await
+                    .unwrap();
+                socket.get_mut().write_all(body).await.unwrap();
+            });
+            let result = Download {
+                url: &url,
+                size: expected.len() as u64,
+                sha: &sha,
+            }
+            .fetch(&client, root.path(), "model", |_| {})
+            .await;
+            server.await.unwrap();
+            if valid {
+                let part = result.unwrap();
+                assert_eq!(fs::read(&part).unwrap(), expected);
+            } else {
+                assert_eq!(result.unwrap_err(), "收到的文件未通过完整性检查");
+            }
+            assert_eq!(fs::read_dir(root.path()).unwrap().count(), 0);
+        }
+    }
+
+    #[test]
+    fn reserves_a_different_port_when_preferred_port_is_occupied() {
+        let occupied = TcpListener::bind(("127.0.0.1", PREFERRED_PORT));
+        if let Err(err) = &occupied {
+            assert_eq!(err.kind(), io::ErrorKind::AddrInUse);
+        }
+        let listener = reserve_local_port().expect("reserve fallback port");
+        let addr = listener.local_addr().unwrap();
+        assert!(addr.ip().is_loopback());
+        assert_ne!(addr.port(), PREFERRED_PORT);
+        assert_ne!(addr.port(), 0);
+    }
+}

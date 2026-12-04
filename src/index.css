@@ -1,0 +1,1108 @@
+@import "tailwindcss";
+
+@theme {
+  /* Semantic Theme Palette (Default: Apple HIG Liquid Glass) */
+  --color-rail: rgba(255, 255, 255, 0.52);
+  --color-rail-raised: rgba(255, 255, 255, 0.62);
+  --color-rail-rule: rgba(255, 255, 255, 0.65);
+
+  --color-vellum: #ddeafa;
+  --color-sheet: #ffffff;
+  --color-linen: rgba(255, 255, 255, 0.56);
+
+  --color-ink: #0f172a;
+  --color-ink-secondary: #334155;
+  --color-ink-muted: #5b6b82;
+
+  --color-rule: rgba(15, 23, 42, 0.1);
+  --color-rule-strong: rgba(15, 23, 42, 0.18);
+
+  /* Original Accent -> Vermilion / Coral */
+  --color-vermilion: #c0392b;
+  --color-vermilion-solid: #e0483a;
+  --color-vermilion-tint: rgba(255, 232, 229, 0.68);
+  --color-vermilion-rule: rgba(224, 72, 58, 0.25);
+
+  /* Translation + Primary Accent -> Apple Sapphire */
+  --color-lapis: #0071e3;
+  --color-lapis-hover: #0062c4;
+  --color-lapis-tonal: rgba(0, 113, 227, 0.14);
+  --color-lapis-on-tonal: #0058b0;
+  --color-lapis-tint: rgba(224, 240, 255, 0.72);
+  --color-lapis-rule: rgba(0, 113, 227, 0.28);
+
+  /* Connected / Cached Accent -> Emerald */
+  --color-verdigris: #147a4b;
+  --color-verdigris-solid: #19945b;
+  --color-verdigris-tint: rgba(224, 248, 236, 0.72);
+  --color-verdigris-rule: rgba(25, 148, 91, 0.28);
+
+  /* Highlight Accent -> Warm Amber */
+  --color-ochre: #9a6209;
+  --color-ochre-solid: #d99018;
+  --color-ochre-tint: rgba(255, 244, 218, 0.75);
+  --color-ochre-rule: rgba(217, 144, 24, 0.3);
+
+  --color-danger: #c0392b;
+
+  --font-display: "SF Pro Rounded", "Nunito", "PingFang SC", "Noto Sans SC", "Microsoft YaHei UI", "Segoe UI", sans-serif;
+  --font-sans: "SF Pro Rounded", "Nunito", "PingFang SC", "Noto Sans SC", "Microsoft YaHei UI", "Segoe UI", sans-serif;
+  --font-mono: ui-monospace, "Cascadia Code", "JetBrains Mono", Consolas, monospace;
+}
+
+/* ==================== THEME 1: APPLE LIQUID GLASS ==================== */
+:root,
+:root[data-theme="liquid-glass"] {
+  --radius-shell: 24px;
+  --radius-card: 18px;
+  --radius-control: 12px;
+
+  /* Rich luminous daylight mesh so frosted Liquid Glass genuinely refracts living color */
+  --surface-backdrop-bg: #dbe9fb;
+  --surface-backdrop-mesh:
+    radial-gradient(circle at 12% 14%, rgba(92, 178, 255, 0.62) 0%, transparent 46%),
+    radial-gradient(circle at 86% 18%, rgba(168, 146, 255, 0.48) 0%, transparent 45%),
+    radial-gradient(circle at 74% 86%, rgba(108, 224, 210, 0.46) 0%, transparent 48%),
+    radial-gradient(circle at 22% 88%, rgba(255, 198, 160, 0.44) 0%, transparent 48%),
+    linear-gradient(135deg, #d8e9ff 0%, #eaf0ff 50%, #e1f4f5 100%);
+
+  --surface-rail-bg: linear-gradient(
+    160deg,
+    rgba(255, 255, 255, 0.64) 0%,
+    rgba(255, 255, 255, 0.42) 55%,
+    rgba(255, 255, 255, 0.56) 100%
+  );
+  --surface-rail-blur: blur(34px) saturate(190%);
+  --surface-rail-border: rgba(255, 255, 255, 0.78);
+  --surface-rail-rim: rgba(255, 255, 255, 0.96);
+
+  --surface-panel-bg: linear-gradient(
+    145deg,
+    rgba(255, 255, 255, 0.72) 0%,
+    rgba(255, 255, 255, 0.46) 58%,
+    rgba(255, 255, 255, 0.62) 100%
+  );
+  --surface-panel-blur: blur(30px) saturate(185%);
+  --surface-panel-border: rgba(255, 255, 255, 0.78);
+  --surface-panel-rim: rgba(255, 255, 255, 0.96);
+
+  --surface-sheet-bg: rgba(255, 255, 255, 0.9);
+  --surface-sheet-inset: rgba(255, 255, 255, 0.98);
+  --surface-sheet-vignette: rgba(15, 23, 42, 0.015);
+
+  --surface-modal-bg: linear-gradient(
+    155deg,
+    rgba(255, 255, 255, 0.84) 0%,
+    rgba(248, 251, 255, 0.7) 55%,
+    rgba(255, 255, 255, 0.8) 100%
+  );
+  --surface-code-bg: #141923;
+  --surface-code-fg: #eef3fb;
+  --surface-inline-code-bg: rgba(226, 234, 246, 0.78);
+  --surface-shadow-color: rgba(15, 35, 75, 0.12);
+  --surface-btn-on-solid: #ffffff;
+}
+
+/* ==================== THEME 2: HANDCRAFTED KRAFT PAPER (牛皮纸) ==================== */
+:root[data-theme="parchment"] {
+  --radius-shell: 10px;
+  --radius-card: 8px;
+  --radius-control: 6px;
+
+  --color-rail: #e4d2b0;
+  --color-rail-raised: #f0e4ca;
+  --color-rail-rule: #9f825b;
+
+  --color-vellum: #d4bc92;
+  --color-sheet: #f7eedb;
+  --color-linen: #dfcca8;
+
+  --color-ink: #241911;
+  --color-ink-secondary: #473526;
+  --color-ink-muted: #705842;
+
+  --color-rule: #b0956f;
+  --color-rule-strong: #7d613e;
+
+  --color-vermilion: #9e2b20;
+  --color-vermilion-solid: #a83326;
+  --color-vermilion-tint: rgba(242, 218, 206, 0.88);
+  --color-vermilion-rule: #c99282;
+
+  --color-lapis: #9e2b20;
+  --color-lapis-hover: #7f2017;
+  --color-lapis-tonal: #ebd2c5;
+  --color-lapis-on-tonal: #6e1b13;
+  --color-lapis-tint: rgba(242, 224, 212, 0.86);
+  --color-lapis-rule: #c79585;
+
+  --color-verdigris: #28563d;
+  --color-verdigris-solid: #336b4d;
+  --color-verdigris-tint: rgba(220, 232, 218, 0.88);
+  --color-verdigris-rule: #94b39c;
+
+  --color-ochre: #825412;
+  --color-ochre-solid: #b07620;
+  --color-ochre-tint: rgba(240, 224, 188, 0.88);
+  --color-ochre-rule: #c7a568;
+
+  --color-danger: #9e2b20;
+
+  --surface-backdrop-bg: #d3ba90;
+  --surface-backdrop-mesh:
+    repeating-linear-gradient(
+      0deg,
+      rgba(92, 64, 34, 0.045) 0px,
+      rgba(92, 64, 34, 0.045) 1px,
+      transparent 1px,
+      transparent 5px
+    ),
+    radial-gradient(ellipse at 50% 42%, rgba(248, 236, 210, 0.55) 0%, transparent 66%),
+    radial-gradient(ellipse at 10% 90%, rgba(140, 102, 58, 0.34) 0%, transparent 54%),
+    radial-gradient(ellipse at 92% 10%, rgba(150, 110, 64, 0.32) 0%, transparent 52%),
+    linear-gradient(155deg, #dcc59d 0%, #cfb488 55%, #c5a778 100%);
+
+  --surface-rail-bg: #e7d6b6;
+  --surface-rail-blur: none;
+  --surface-rail-border: #9f825b;
+  --surface-rail-rim: rgba(255, 250, 238, 0.72);
+
+  --surface-panel-bg: #f3e7cf;
+  --surface-panel-blur: none;
+  --surface-panel-border: #a58962;
+  --surface-panel-rim: rgba(255, 250, 240, 0.82);
+
+  --surface-sheet-bg: #faf2e1;
+  --surface-sheet-inset: rgba(255, 252, 245, 0.85);
+  --surface-sheet-vignette: rgba(154, 118, 72, 0.14);
+  --surface-modal-bg: #f4e8d0;
+  --surface-code-bg: #291f16;
+  --surface-code-fg: #f3e8d6;
+  --surface-inline-code-bg: rgba(212, 188, 148, 0.58);
+  --surface-shadow-color: rgba(46, 32, 16, 0.15);
+  --surface-btn-on-solid: #fbf4e4;
+}
+
+/* ==================== THEME 3: DARK LIQUID GLASS ==================== */
+:root[data-theme="dark-glass"] {
+  --radius-shell: 24px;
+  --radius-card: 18px;
+  --radius-control: 12px;
+
+  --color-rail: rgba(26, 32, 46, 0.56);
+  --color-rail-raised: rgba(38, 46, 64, 0.64);
+  --color-rail-rule: rgba(255, 255, 255, 0.14);
+
+  --color-vellum: #0c1018;
+  --color-sheet: #161b26;
+  --color-linen: rgba(36, 44, 62, 0.62);
+
+  --color-ink: #f1f5f9;
+  --color-ink-secondary: #cbd5e1;
+  --color-ink-muted: #94a3b8;
+
+  --color-rule: rgba(255, 255, 255, 0.13);
+  --color-rule-strong: rgba(255, 255, 255, 0.24);
+
+  --color-vermilion: #ff8a7a;
+  --color-vermilion-solid: #e35d4f;
+  --color-vermilion-tint: rgba(227, 93, 79, 0.18);
+  --color-vermilion-rule: rgba(255, 138, 122, 0.34);
+
+  --color-lapis: #64a8ff;
+  --color-lapis-hover: #4c96f7;
+  --color-lapis-tonal: rgba(100, 168, 255, 0.22);
+  --color-lapis-on-tonal: #d5e8ff;
+  --color-lapis-tint: rgba(66, 133, 244, 0.18);
+  --color-lapis-rule: rgba(100, 168, 255, 0.36);
+
+  --color-verdigris: #5cd396;
+  --color-verdigris-solid: #3ab375;
+  --color-verdigris-tint: rgba(58, 179, 117, 0.2);
+  --color-verdigris-rule: rgba(92, 211, 150, 0.34);
+
+  --color-ochre: #f2be5c;
+  --color-ochre-solid: #d9a03b;
+  --color-ochre-tint: rgba(217, 160, 59, 0.18);
+  --color-ochre-rule: rgba(242, 190, 92, 0.34);
+
+  --color-danger: #ff8a7a;
+
+  --surface-backdrop-bg: #0b0f17;
+  --surface-backdrop-mesh:
+    radial-gradient(circle at 14% 16%, rgba(56, 114, 232, 0.42) 0%, transparent 48%),
+    radial-gradient(circle at 86% 20%, rgba(132, 76, 214, 0.36) 0%, transparent 46%),
+    radial-gradient(circle at 70% 88%, rgba(36, 154, 166, 0.32) 0%, transparent 48%),
+    linear-gradient(145deg, #0b0f18 0%, #101522 55%, #0c121b 100%);
+
+  --surface-rail-bg: linear-gradient(
+    160deg,
+    rgba(30, 37, 54, 0.64) 0%,
+    rgba(20, 25, 38, 0.48) 55%,
+    rgba(28, 34, 50, 0.58) 100%
+  );
+  --surface-rail-blur: blur(34px) saturate(175%);
+  --surface-rail-border: rgba(255, 255, 255, 0.16);
+  --surface-rail-rim: rgba(255, 255, 255, 0.24);
+
+  --surface-panel-bg: linear-gradient(
+    145deg,
+    rgba(32, 39, 56, 0.68) 0%,
+    rgba(22, 27, 40, 0.54) 58%,
+    rgba(30, 36, 52, 0.62) 100%
+  );
+  --surface-panel-blur: blur(30px) saturate(170%);
+  --surface-panel-border: rgba(255, 255, 255, 0.16);
+  --surface-panel-rim: rgba(255, 255, 255, 0.24);
+
+  --surface-sheet-bg: rgba(22, 27, 38, 0.92);
+  --surface-sheet-inset: rgba(255, 255, 255, 0.1);
+  --surface-sheet-vignette: rgba(0, 0, 0, 0.22);
+  --surface-modal-bg: linear-gradient(
+    155deg,
+    rgba(32, 39, 56, 0.84) 0%,
+    rgba(22, 27, 40, 0.76) 100%
+  );
+  --surface-code-bg: #090c12;
+  --surface-code-fg: #eaf0f9;
+  --surface-inline-code-bg: rgba(46, 54, 72, 0.85);
+  --surface-shadow-color: rgba(0, 0, 0, 0.46);
+  --surface-btn-on-solid: #0a101d;
+}
+
+/* ==================== THEME 4: 1985 HK/JP RETRO POSTER (港风海报) ==================== */
+:root[data-theme="retro-poster"] {
+  --radius-shell: 6px;
+  --radius-card: 4px;
+  --radius-control: 3px;
+
+  --color-rail: #f7eedb;
+  --color-rail-raised: #fffaf0;
+  --color-rail-rule: #161412;
+
+  --color-vellum: #f0e3c6;
+  --color-sheet: #fffbf2;
+  --color-linen: #ece0c4;
+
+  --color-ink: #161412;
+  --color-ink-secondary: #2e2924;
+  --color-ink-muted: #5c5347;
+
+  --color-rule: #161412;
+  --color-rule-strong: #161412;
+
+  --color-vermilion: #c6281c;
+  --color-vermilion-solid: #d63626;
+  --color-vermilion-tint: #fde4de;
+  --color-vermilion-rule: #161412;
+
+  --color-lapis: #1b499c;
+  --color-lapis-hover: #133678;
+  --color-lapis-tonal: #dae5f7;
+  --color-lapis-on-tonal: #143675;
+  --color-lapis-tint: #e2eaf8;
+  --color-lapis-rule: #161412;
+
+  --color-verdigris: #19643a;
+  --color-verdigris-solid: #1f7a47;
+  --color-verdigris-tint: #ddf2e4;
+  --color-verdigris-rule: #161412;
+
+  --color-ochre: #966400;
+  --color-ochre-solid: #e5a922;
+  --color-ochre-tint: #fdf1cc;
+  --color-ochre-rule: #161412;
+
+  --color-danger: #d63626;
+
+  --surface-backdrop-bg: #efe2c4;
+  --surface-backdrop-mesh:
+    radial-gradient(rgba(22, 20, 18, 0.08) 1px, transparent 1px),
+    radial-gradient(circle at 12% 16%, rgba(214, 54, 38, 0.14) 0%, transparent 42%),
+    radial-gradient(circle at 88% 82%, rgba(27, 73, 156, 0.14) 0%, transparent 44%),
+    linear-gradient(135deg, #f3e6ca 0%, #ede0c0 100%);
+
+  --surface-sheet-bg: #fffbf2;
+  --surface-sheet-inset: #ffffff;
+  --surface-sheet-vignette: transparent;
+  --surface-code-bg: #1c1916;
+  --surface-code-fg: #f7eedb;
+  --surface-inline-code-bg: #f0e3c6;
+  --surface-shadow-color: rgba(22, 20, 18, 0.2);
+  --surface-btn-on-solid: #fffbf2;
+}
+
+/* ==================== THEME 5: 1988 BRAUN / WALKMAN HI-FI (复古随身听) ==================== */
+:root[data-theme="retro-hifi"] {
+  --radius-shell: 10px;
+  --radius-card: 8px;
+  --radius-control: 6px;
+
+  --color-rail: #ded8ca;
+  --color-rail-raised: #ede7d9;
+  --color-rail-rule: #a8a090;
+
+  --color-vellum: #d3ccbd;
+  --color-sheet: #f7f4ec;
+  --color-linen: #e6e0d2;
+
+  --color-ink: #22211e;
+  --color-ink-secondary: #434039;
+  --color-ink-muted: #6e695e;
+
+  --color-rule: #b5ae9e;
+  --color-rule-strong: #6e695e;
+
+  --color-vermilion: #c93c10;
+  --color-vermilion-solid: #e84e1b;
+  --color-vermilion-tint: #fae5dd;
+  --color-vermilion-rule: #d98266;
+
+  --color-lapis: #e84e1b;
+  --color-lapis-hover: #cf4214;
+  --color-lapis-tonal: #f8dfd6;
+  --color-lapis-on-tonal: #a8320b;
+  --color-lapis-tint: #f9e6de;
+  --color-lapis-rule: #d98266;
+
+  --color-verdigris: #185c45;
+  --color-verdigris-solid: #1e6b52;
+  --color-verdigris-tint: #c7d3b4;
+  --color-verdigris-rule: #7e9471;
+
+  --color-ochre: #8c620a;
+  --color-ochre-solid: #d49b1a;
+  --color-ochre-tint: #f5ebd1;
+  --color-ochre-rule: #c4a65e;
+
+  --color-danger: #c93c10;
+
+  --surface-backdrop-bg: #d4cdbe;
+  --surface-backdrop-mesh:
+    repeating-linear-gradient(
+      0deg,
+      rgba(255, 255, 255, 0.16) 0px,
+      rgba(255, 255, 255, 0.16) 1px,
+      transparent 1px,
+      transparent 4px
+    ),
+    linear-gradient(160deg, #dcd6c8 0%, #cbc4b4 100%);
+
+  --surface-sheet-bg: #f8f5ee;
+  --surface-sheet-inset: #ffffff;
+  --surface-sheet-vignette: transparent;
+  --surface-code-bg: #262522;
+  --surface-code-fg: #c7d3b4;
+  --surface-inline-code-bg: #c7d3b4;
+  --surface-shadow-color: rgba(34, 33, 30, 0.16);
+  --surface-btn-on-solid: #ffffff;
+}
+
+@layer base {
+  * {
+    border-color: var(--color-rule);
+  }
+  html,
+  body {
+    font-family: var(--font-sans);
+    color: var(--color-ink);
+    font-size: 15px;
+    line-height: 1.65;
+    margin: 0;
+  }
+  button,
+  input,
+  select,
+  textarea {
+    font-family: inherit;
+  }
+  select option {
+    font-family: var(--font-sans);
+    background-color: var(--color-sheet);
+    color: var(--color-ink);
+  }
+}
+
+/* Luminous Ambient Mesh Backdrop + Independent Frosted Background Layer */
+.mica-backdrop {
+  background-color: var(--surface-backdrop-bg);
+  transition: background-color 240ms ease, color 200ms ease;
+}
+
+.folio-bg-layer {
+  position: fixed;
+  inset: -24px;
+  z-index: -1;
+  pointer-events: none;
+  background-color: var(--surface-backdrop-bg);
+  background-image: var(--user-custom-bg, var(--surface-backdrop-mesh));
+  background-size: cover;
+  background-position: center;
+  background-repeat: no-repeat;
+  filter: blur(var(--user-bg-frost, 8px)) saturate(1.12);
+  transform: scale(1.04);
+  transition: filter 200ms ease, background-image 260ms ease;
+}
+
+/* Functional Layer: Apple Liquid Glass Sidebar (clear fluid optics, curved meniscus rim, zero metallic glare) */
+.acrylic-rail {
+  background: color-mix(
+    in srgb,
+    var(--color-sheet) calc(var(--user-glass-alpha, 0.48) * 100%),
+    transparent
+  );
+  backdrop-filter: blur(var(--user-glass-blur, 32px)) saturate(195%) brightness(1.05);
+  -webkit-backdrop-filter: blur(var(--user-glass-blur, 32px)) saturate(195%) brightness(1.05);
+  border: 1px solid var(--surface-rail-border);
+  box-shadow:
+    inset 0 1px 1.5px var(--surface-rail-rim),
+    inset 0 -1.5px 3px rgba(255, 255, 255, 0.28),
+    inset 1.5px 0 2px rgba(255, 255, 255, 0.34),
+    inset -1.5px 0 2px rgba(255, 255, 255, 0.24),
+    0 12px 34px var(--surface-shadow-color);
+  transition: border-radius 220ms cubic-bezier(0.22, 1, 0.36, 1), backdrop-filter 200ms ease, background-color 200ms ease;
+}
+
+/* Functional Layer: Apple Liquid Glass Control Surface */
+.mica-surface {
+  background: color-mix(
+    in srgb,
+    var(--color-sheet) calc(var(--user-glass-alpha, 0.52) * 100%),
+    transparent
+  );
+  backdrop-filter: blur(var(--user-glass-blur, 30px)) saturate(190%) brightness(1.04);
+  -webkit-backdrop-filter: blur(var(--user-glass-blur, 30px)) saturate(190%) brightness(1.04);
+  border-color: var(--surface-panel-border);
+  box-shadow:
+    inset 0 1px 1.5px var(--surface-panel-rim),
+    inset 0 -1.5px 3px rgba(255, 255, 255, 0.25),
+    inset 1px 0 2px rgba(255, 255, 255, 0.3),
+    inset -1px 0 2px rgba(255, 255, 255, 0.22),
+    0 12px 32px var(--surface-shadow-color);
+  transition: border-radius 220ms cubic-bezier(0.22, 1, 0.36, 1), backdrop-filter 200ms ease, background-color 200ms ease;
+}
+
+/* Content Layer: High-Legibility Reading Sheet */
+.mica-sheet {
+  background: var(--surface-sheet-bg);
+  backdrop-filter: blur(18px) saturate(145%);
+  -webkit-backdrop-filter: blur(18px) saturate(145%);
+  box-shadow:
+    inset 0 1px 0 var(--surface-sheet-inset),
+    inset 0 0 24px var(--surface-sheet-vignette),
+    0 10px 30px var(--surface-shadow-color);
+  transition: border-radius 220ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+/* Functional Layer: Floating Apple Liquid Glass Modal & Toast */
+.acrylic-modal {
+  background: color-mix(
+    in srgb,
+    var(--color-sheet) calc(min(var(--user-glass-alpha, 0.52) + 0.18, 0.88) * 100%),
+    transparent
+  );
+  backdrop-filter: blur(calc(var(--user-glass-blur, 32px) + 8px)) saturate(200%) brightness(1.05);
+  -webkit-backdrop-filter: blur(calc(var(--user-glass-blur, 32px) + 8px)) saturate(200%) brightness(1.05);
+  border: 1px solid var(--surface-panel-border);
+  box-shadow:
+    inset 0 1.5px 2px var(--surface-panel-rim),
+    inset 0 -2px 4px rgba(255, 255, 255, 0.22),
+    inset 1.5px 0 2px rgba(255, 255, 255, 0.28),
+    inset -1.5px 0 2px rgba(255, 255, 255, 0.22),
+    0 24px 64px rgba(0, 0, 0, 0.24);
+}
+
+.font-editorial {
+  font-family: var(--font-display);
+}
+
+.tabular-nums {
+  font-variant-numeric: tabular-nums;
+}
+
+.keycap {
+  display: inline-flex;
+  align-items: center;
+  padding: 1px 6px;
+  border: 1px solid var(--color-rule-strong);
+  border-bottom-width: 2px;
+  border-radius: 6px;
+  background: var(--color-sheet);
+  font-size: 11.5px;
+  font-weight: 600;
+  line-height: 1.4;
+  color: var(--color-ink-secondary);
+}
+
+/* Apple Liquid Glass Fluid Droplet Buttons (Organic Fluid Squish & Meniscus Optics — Zero Metallic Reflection) */
+.folio-ripple {
+  background: radial-gradient(
+    circle,
+    rgba(255, 255, 255, 0.36) 0%,
+    rgba(255, 255, 255, 0.12) 48%,
+    rgba(255, 255, 255, 0) 72%
+  );
+  transform: scale(0);
+  animation: folioRipple 540ms cubic-bezier(0.22, 1, 0.36, 1) forwards;
+}
+
+@keyframes folioRipple {
+  0% {
+    transform: scale(0);
+    opacity: 0.82;
+  }
+  100% {
+    transform: scale(1);
+    opacity: 0;
+  }
+}
+
+.btn-3d-brand {
+  box-shadow:
+    inset 0 1px 2px rgba(255, 255, 255, 0.42),
+    inset 0 -1.5px 3px rgba(0, 0, 0, 0.16),
+    0 4px 14px -2px color-mix(in srgb, var(--color-lapis) 34%, transparent);
+  color: var(--surface-btn-on-solid);
+}
+.btn-3d-brand:hover:not(:disabled) {
+  box-shadow:
+    inset 0 1.5px 3px rgba(255, 255, 255, 0.52),
+    inset 0 -2px 4px rgba(0, 0, 0, 0.14),
+    0 10px 24px -4px color-mix(in srgb, var(--color-lapis) 50%, transparent);
+  transform: translateY(-2px) scale(1.032, 1.018);
+}
+.btn-3d-brand:active:not(:disabled) {
+  box-shadow:
+    inset 0 2px 5px rgba(0, 0, 0, 0.22),
+    inset 0 -1px 2px rgba(255, 255, 255, 0.3);
+  transform: translateY(0.5px) scale(0.955, 0.975);
+}
+
+.btn-3d-ink {
+  box-shadow:
+    inset 0 1px 1.5px rgba(255, 255, 255, 0.22),
+    inset 0 -1.5px 3px rgba(0, 0, 0, 0.28);
+  color: var(--surface-btn-on-solid);
+}
+.btn-3d-ink:hover:not(:disabled) {
+  box-shadow: 0 10px 22px -4px var(--surface-shadow-color);
+  transform: translateY(-2px) scale(1.03, 1.018);
+}
+.btn-3d-ink:active:not(:disabled) {
+  transform: translateY(0.5px) scale(0.955, 0.975);
+}
+
+.btn-3d-tonal {
+  backdrop-filter: blur(18px) saturate(180%);
+  -webkit-backdrop-filter: blur(18px) saturate(180%);
+  box-shadow:
+    inset 0 1px 1.5px var(--surface-panel-rim),
+    inset 0 -1px 2px rgba(255, 255, 255, 0.22);
+}
+.btn-3d-tonal:hover:not(:disabled) {
+  box-shadow:
+    inset 0 1.5px 2px var(--surface-panel-rim),
+    inset 0 -1.5px 3px rgba(255, 255, 255, 0.28),
+    0 8px 20px -4px var(--surface-shadow-color);
+  transform: translateY(-1.5px) scale(1.028, 1.016);
+}
+.btn-3d-tonal:active:not(:disabled) {
+  transform: translateY(0.5px) scale(0.958, 0.978);
+}
+
+.btn-3d-outline {
+  background: color-mix(in srgb, var(--color-sheet) 52%, transparent);
+  backdrop-filter: blur(18px) saturate(180%);
+  -webkit-backdrop-filter: blur(18px) saturate(180%);
+  box-shadow:
+    inset 0 1px 1.5px var(--surface-panel-rim),
+    inset 0 -1px 2px rgba(255, 255, 255, 0.2);
+}
+.btn-3d-outline:hover:not(:disabled) {
+  background: color-mix(in srgb, var(--color-sheet) 76%, transparent);
+  box-shadow:
+    inset 0 1.5px 2px var(--surface-panel-rim),
+    0 8px 18px -4px var(--surface-shadow-color);
+  transform: translateY(-1.5px) scale(1.028, 1.016);
+}
+.btn-3d-outline:active:not(:disabled) {
+  transform: translateY(0.5px) scale(0.958, 0.978);
+}
+
+::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+::-webkit-scrollbar-track {
+  background: transparent;
+}
+::-webkit-scrollbar-thumb {
+  background: color-mix(in srgb, var(--color-ink-muted) 32%, transparent);
+  border-radius: 9999px;
+}
+::-webkit-scrollbar-thumb:hover {
+  background: color-mix(in srgb, var(--color-ink-muted) 55%, transparent);
+}
+
+/* Bilingual Prose */
+.folio-prose {
+  font-size: var(--reader-font-size, 16px);
+  line-height: 1.82;
+  color: var(--color-ink);
+}
+.folio-prose h1,
+.folio-prose h2 {
+  font-family: var(--font-display);
+  font-size: calc(var(--reader-font-size, 16px) * 1.3);
+  font-weight: 600;
+  letter-spacing: -0.01em;
+  line-height: 1.36;
+  margin: 0 0 0.7rem;
+  color: var(--color-ink);
+}
+.folio-prose h3 {
+  font-family: var(--font-display);
+  font-size: calc(var(--reader-font-size, 16px) * 1.12);
+  font-weight: 600;
+  margin: 0 0 0.5rem;
+  color: var(--color-ink);
+}
+.folio-prose p {
+  margin: 0 0 0.9rem;
+}
+.folio-prose p:last-child,
+.folio-prose ul:last-child,
+.folio-prose ol:last-child,
+.folio-prose blockquote:last-child {
+  margin-bottom: 0;
+}
+.folio-prose ul,
+.folio-prose ol {
+  margin: 0 0 0.9rem;
+  padding-left: 1.4rem;
+}
+.folio-prose li {
+  margin: 0.3rem 0;
+}
+.folio-prose blockquote {
+  border-left: 2.5px solid var(--color-ochre-solid);
+  background: var(--color-ochre-tint);
+  padding: 0.65rem 1rem;
+  color: var(--color-ink-secondary);
+  margin: 0.85rem 0;
+  border-radius: 0 10px 10px 0;
+}
+.folio-prose table {
+  width: 100%;
+  border-collapse: collapse;
+  margin: 0.9rem 0;
+}
+.folio-prose th,
+.folio-prose td {
+  border-top: 1px solid var(--color-rule);
+  border-bottom: 1px solid var(--color-rule);
+  padding: 0.55rem 0.8rem;
+  text-align: left;
+}
+.folio-prose th {
+  background: var(--color-linen);
+  font-weight: 600;
+}
+.folio-prose code {
+  font-family: var(--font-mono);
+  font-size: 0.86em;
+  background: var(--surface-inline-code-bg);
+  border: 1px solid var(--color-rule);
+  border-radius: 6px;
+  padding: 0.1em 0.38em;
+  color: var(--color-ink);
+}
+.folio-prose pre {
+  font-family: var(--font-mono);
+  font-size: 0.84em;
+  line-height: 1.6;
+  background: var(--surface-code-bg);
+  color: var(--surface-code-fg);
+  border: 1px solid var(--color-rule-strong);
+  border-radius: 12px;
+  padding: 0.85rem 1rem;
+  margin: 0.85rem 0;
+  overflow-x: auto;
+}
+.folio-prose pre code {
+  background: transparent;
+  border: none;
+  padding: 0;
+  color: inherit;
+  font-size: inherit;
+}
+.folio-prose hr {
+  border: none;
+  border-top: 1px solid var(--color-rule);
+  margin: 1.25rem 0;
+}
+
+/* Micro-Interaction Keyframes (Zero translate conflicts with Tailwind v4) */
+@keyframes folioFadeSlideUp {
+  from {
+    opacity: 0;
+    transform: translateY(10px) scale(0.992);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+@keyframes folioToastIn {
+  from {
+    opacity: 0;
+    transform: translateY(12px) scale(0.96);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+@keyframes folioPop {
+  0% {
+    transform: scale(0.84);
+  }
+  65% {
+    transform: scale(1.07);
+  }
+  100% {
+    transform: scale(1);
+  }
+}
+
+@keyframes folioShimmer {
+  0% {
+    transform: translateX(-100%);
+  }
+  100% {
+    transform: translateX(220%);
+  }
+}
+
+@keyframes folioPageFlash {
+  0% {
+    box-shadow: 0 0 0 0 rgba(178, 126, 42, 0.5), 0 8px 26px var(--surface-shadow-color);
+  }
+  45% {
+    box-shadow: 0 0 0 4px rgba(178, 126, 42, 0.4), 0 12px 32px rgba(138, 94, 27, 0.22);
+  }
+  100% {
+    box-shadow: inset 0 1px 0 var(--surface-sheet-inset), 0 10px 30px var(--surface-shadow-color);
+  }
+}
+
+@keyframes folioDialogIn {
+  from {
+    opacity: 0;
+    transform: translateY(12px) scale(0.965);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+@keyframes folioOverlayIn {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+
+.motion-enter {
+  animation: folioFadeSlideUp 260ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+.motion-dialog {
+  animation: folioDialogIn 220ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+.motion-overlay {
+  animation: folioOverlayIn 180ms ease-out both;
+}
+
+.motion-toast {
+  animation: folioToastIn 240ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+.motion-pop {
+  animation: folioPop 260ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+.motion-shimmer {
+  position: relative;
+  overflow: hidden;
+}
+.motion-shimmer::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  width: 45%;
+  background: linear-gradient(90deg, transparent, rgba(255, 255, 255, 0.35), transparent);
+  animation: folioShimmer 1.4s ease-in-out infinite;
+}
+
+.page-flash {
+  animation: folioPageFlash 950ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+/* Theme-Specific Surface Personality: Parchment uses authentic rag-paper & engraved borders, NOT liquid glass rings */
+:root[data-theme="parchment"] .acrylic-rail,
+:root[data-theme="parchment"] .mica-surface {
+  box-shadow:
+    inset 0 1px 0 rgba(255, 252, 245, 0.78),
+    0 4px 16px rgba(38, 30, 23, 0.08);
+  border-color: var(--color-rule);
+}
+
+/* ==================== THEME-SPECIFIC PERSONALITY: HANDCRAFTED KRAFT PAPER (牛皮纸) ==================== */
+:root[data-theme="parchment"] .folio-bg-layer {
+  background-image:
+    url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='180' height='180' viewBox='0 0 180 180'%3E%3Cfilter id='k'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.72' numOctaves='4' stitchTiles='stitch'/%3E%3CfeColorMatrix type='saturate' values='0.35'/%3E%3C/filter%3E%3Crect width='180' height='180' filter='url(%23k)' opacity='0.14'/%3E%3C/svg%3E"),
+    var(--user-custom-bg, var(--surface-backdrop-mesh));
+  background-size: 180px 180px, cover;
+  background-repeat: repeat, no-repeat;
+}
+
+:root[data-theme="parchment"] .folio-titlebar {
+  background: rgba(226, 206, 170, 0.78);
+  border-bottom: 1.5px dashed rgba(125, 97, 62, 0.55);
+  margin-bottom: 6px;
+}
+
+:root[data-theme="parchment"] .acrylic-rail,
+:root[data-theme="parchment"] .mica-surface,
+:root[data-theme="parchment"] .acrylic-modal {
+  background-color: color-mix(in srgb, #f2e5cb calc(var(--user-glass-alpha, 0.92) * 100%), transparent) !important;
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='140' height='140' viewBox='0 0 140 140'%3E%3Cfilter id='p'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.9' numOctaves='3' stitchTiles='stitch'/%3E%3C/filter%3E%3Crect width='140' height='140' filter='url(%23p)' opacity='0.075'/%3E%3C/svg%3E") !important;
+  backdrop-filter: blur(calc(var(--user-glass-blur, 12px) * 0.35)) !important;
+  -webkit-backdrop-filter: blur(calc(var(--user-glass-blur, 12px) * 0.35)) !important;
+  border: 1.5px solid #9d8058 !important;
+  box-shadow:
+    inset 0 0 0 3px rgba(255, 250, 238, 0.42),
+    inset 0 0 0 4px rgba(138, 106, 66, 0.22),
+    0 6px 18px rgba(46, 32, 16, 0.14) !important;
+}
+
+:root[data-theme="parchment"] .acrylic-rail {
+  background-color: color-mix(in srgb, #e6d4b2 calc(var(--user-glass-alpha, 0.92) * 100%), transparent) !important;
+}
+
+:root[data-theme="parchment"] .mica-sheet {
+  background-color: #faf2e1 !important;
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='160' height='160' viewBox='0 0 160 160'%3E%3Cfilter id='s'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.85' numOctaves='3' stitchTiles='stitch'/%3E%3C/filter%3E%3Crect width='160' height='160' filter='url(%23s)' opacity='0.055'/%3E%3C/svg%3E") !important;
+  border: 1.5px solid #b0956f !important;
+  border-left: 3.5px solid #9e2b20 !important;
+  box-shadow:
+    inset 0 1px 0 rgba(255, 252, 245, 0.9),
+    inset 0 0 28px rgba(154, 118, 72, 0.14),
+    0 6px 18px rgba(46, 32, 16, 0.12) !important;
+}
+
+:root[data-theme="parchment"] .btn-3d-brand {
+  background: linear-gradient(180deg, #b2372a 0%, #8f2318 100%) !important;
+  border: 1.5px solid #6b1a12 !important;
+  box-shadow:
+    inset 0 1px 0 rgba(255, 230, 220, 0.45),
+    0 3px 0 #5e150e !important;
+}
+
+:root[data-theme="parchment"] .btn-3d-brand:hover:not(:disabled),
+:root[data-theme="parchment"] .btn-3d-tonal:hover:not(:disabled),
+:root[data-theme="parchment"] .btn-3d-outline:hover:not(:disabled) {
+  transform: translateY(-1px) !important;
+}
+
+:root[data-theme="parchment"] .motion-shimmer {
+  background: repeating-linear-gradient(
+    -45deg,
+    #9e2b20 0px,
+    #9e2b20 9px,
+    #b88228 9px,
+    #b88228 18px
+  ) !important;
+}
+
+/* ==================== THEME-SPECIFIC PERSONALITY: 1985 RETRO POSTER (港风海报) ==================== */
+:root[data-theme="retro-poster"] .folio-bg-layer {
+  inset: 0;
+  transform: none;
+  filter: blur(var(--user-bg-frost, 0px));
+  background-size: 10px 10px, cover, cover, cover;
+}
+:root[data-theme="retro-poster"] .folio-ripple {
+  display: none;
+}
+:root[data-theme="retro-poster"] .folio-titlebar {
+  background: #fffbf2;
+  border-bottom: 2.5px solid #161412;
+  box-shadow: 0 3px 0 #d63626;
+  margin-bottom: 6px;
+}
+:root[data-theme="retro-poster"] .acrylic-rail,
+:root[data-theme="retro-poster"] .mica-surface,
+:root[data-theme="retro-poster"] .acrylic-modal {
+  background: color-mix(in srgb, #fffaf0 calc(var(--user-glass-alpha, 0.94) * 100%), transparent) !important;
+  backdrop-filter: blur(calc(var(--user-glass-blur, 8px) * 0.25)) !important;
+  -webkit-backdrop-filter: blur(calc(var(--user-glass-blur, 8px) * 0.25)) !important;
+  border: 2px solid #161412 !important;
+  border-radius: var(--radius-shell, 6px) !important;
+  box-shadow: 4px 4px 0 #161412 !important;
+}
+:root[data-theme="retro-poster"] .mica-sheet {
+  background: #fffdf7 !important;
+  backdrop-filter: none !important;
+  border: 2px solid #161412 !important;
+  border-radius: var(--radius-card, 4px) !important;
+  box-shadow: 4px 4px 0 #1b499c !important;
+}
+:root[data-theme="retro-poster"] .btn-3d-brand {
+  background: #d63626 !important;
+  color: #fffbf2 !important;
+  border: 2px solid #161412 !important;
+  border-radius: var(--radius-control, 3px) !important;
+  box-shadow: 3px 3px 0 #161412 !important;
+}
+:root[data-theme="retro-poster"] .btn-3d-outline,
+:root[data-theme="retro-poster"] .btn-3d-tonal {
+  background: #fdf1cc !important;
+  color: #161412 !important;
+  border: 2px solid #161412 !important;
+  border-radius: var(--radius-control, 3px) !important;
+  box-shadow: 2.5px 2.5px 0 #161412 !important;
+}
+:root[data-theme="retro-poster"] .btn-3d-brand:hover:not(:disabled),
+:root[data-theme="retro-poster"] .btn-3d-outline:hover:not(:disabled),
+:root[data-theme="retro-poster"] .btn-3d-tonal:hover:not(:disabled) {
+  transform: translate(-1px, -1px) !important;
+  box-shadow: 4px 4px 0 #161412 !important;
+}
+:root[data-theme="retro-poster"] .btn-3d-brand:active:not(:disabled),
+:root[data-theme="retro-poster"] .btn-3d-outline:active:not(:disabled),
+:root[data-theme="retro-poster"] .btn-3d-tonal:active:not(:disabled) {
+  transform: translate(2px, 2px) !important;
+  box-shadow: 0 0 0 #161412 !important;
+}
+:root[data-theme="retro-poster"] .motion-shimmer {
+  background: repeating-linear-gradient(
+    -45deg,
+    #d63626 0px,
+    #d63626 10px,
+    #e5a922 10px,
+    #e5a922 20px
+  ) !important;
+}
+
+/* ==================== THEME-SPECIFIC PERSONALITY: 1988 WALKMAN HI-FI (复古随身听) ==================== */
+:root[data-theme="retro-hifi"] .folio-bg-layer {
+  inset: 0;
+  transform: none;
+  filter: blur(var(--user-bg-frost, 0px));
+}
+:root[data-theme="retro-hifi"] .folio-ripple {
+  display: none;
+}
+:root[data-theme="retro-hifi"] .folio-titlebar {
+  background: linear-gradient(180deg, #34322e 0%, #242320 100%);
+  border-bottom: 2px solid #e84e1b;
+  margin-bottom: 6px;
+}
+:root[data-theme="retro-hifi"] .folio-titlebar-title span {
+  color: #ede7d9 !important;
+  font-family: "Share Tech Mono", monospace;
+  letter-spacing: 0.04em;
+}
+:root[data-theme="retro-hifi"] .folio-titlebar-cmd {
+  background: #c7d3b4 !important;
+  color: #24301d !important;
+  border: 1.5px solid #161513 !important;
+  box-shadow: inset 1.5px 1.5px 3px rgba(0, 0, 0, 0.28) !important;
+}
+:root[data-theme="retro-hifi"] .folio-win-btn {
+  color: #ede7d9 !important;
+}
+:root[data-theme="retro-hifi"] .acrylic-rail,
+:root[data-theme="retro-hifi"] .mica-surface,
+:root[data-theme="retro-hifi"] .acrylic-modal {
+  background: color-mix(in srgb, #eae3d4 calc(var(--user-glass-alpha, 0.94) * 100%), transparent) !important;
+  backdrop-filter: blur(calc(var(--user-glass-blur, 10px) * 0.3)) !important;
+  -webkit-backdrop-filter: blur(calc(var(--user-glass-blur, 10px) * 0.3)) !important;
+  border: 1.5px solid #9c9484 !important;
+  border-radius: var(--radius-shell, 10px) !important;
+  box-shadow:
+    inset 0 1.5px 0 rgba(255, 255, 255, 0.85),
+    inset 0 -2px 0 rgba(120, 112, 98, 0.35),
+    0 5px 14px rgba(34, 33, 30, 0.14) !important;
+}
+:root[data-theme="retro-hifi"] .mica-sheet {
+  background: #faf7f0 !important;
+  border: 1.5px solid #9c9484 !important;
+  box-shadow: inset 0 2px 5px rgba(34, 33, 30, 0.08) !important;
+}
+:root[data-theme="retro-hifi"] .btn-3d-brand {
+  background: linear-gradient(180deg, #f25c29 0%, #d94312 100%) !important;
+  color: #ffffff !important;
+  border: 1.5px solid #2b2926 !important;
+  box-shadow: inset 0 1.5px 0 rgba(255, 255, 255, 0.4), 0 3px 0 #2b2926 !important;
+}
+:root[data-theme="retro-hifi"] .btn-3d-outline,
+:root[data-theme="retro-hifi"] .btn-3d-tonal {
+  background: linear-gradient(180deg, #f4efe4 0%, #ded8ca 100%) !important;
+  color: #22211e !important;
+  border: 1.5px solid #6e695e !important;
+  box-shadow: inset 0 1px 0 #ffffff, 0 2px 0 #6e695e !important;
+}
+:root[data-theme="retro-hifi"] .btn-3d-brand:active:not(:disabled),
+:root[data-theme="retro-hifi"] .btn-3d-outline:active:not(:disabled),
+:root[data-theme="retro-hifi"] .btn-3d-tonal:active:not(:disabled) {
+  transform: translateY(2px) !important;
+  box-shadow: inset 0 2px 3px rgba(0, 0, 0, 0.25) !important;
+}
+:root[data-theme="retro-hifi"] .motion-shimmer {
+  background: repeating-linear-gradient(
+    90deg,
+    #1e6b52 0px,
+    #1e6b52 8px,
+    #c7d3b4 8px,
+    #c7d3b4 11px
+  ) !important;
+}
+
+/* Apple HIG Accessibility Fallbacks for Liquid Glass */
+@media (prefers-reduced-transparency: reduce), (prefers-contrast: more) {
+  .acrylic-rail,
+  .mica-surface,
+  .acrylic-modal {
+    backdrop-filter: none !important;
+    -webkit-backdrop-filter: none !important;
+    background: var(--color-sheet) !important;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
+}
+
+:root[data-motion="reduced"] *,
+:root[data-motion="reduced"] *::before,
+:root[data-motion="reduced"] *::after {
+  animation-duration: 0.01ms !important;
+  animation-iteration-count: 1 !important;
+  transition-duration: 0.01ms !important;
+}

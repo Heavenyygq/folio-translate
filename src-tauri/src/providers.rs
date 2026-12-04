@@ -1,0 +1,847 @@
+use std::{
+    collections::BTreeMap,
+    time::{Duration, Instant},
+};
+
+use reqwest::{Client, RequestBuilder, Response, StatusCode};
+use serde_json::{json, Value};
+
+use crate::{
+    config::ConfigStore,
+    error::{AppError, Result},
+    models::{AppConfig, ProviderCredentials, ProviderHealth, ProviderKind},
+    oauth::jwt_claims,
+};
+
+#[derive(Default)]
+pub struct TranslationProviderClient {
+    http: Client,
+}
+
+impl TranslationProviderClient {
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    pub fn http(&self) -> &Client {
+        &self.http
+    }
+
+    pub fn resolve_model(config: &AppConfig, provider: ProviderKind) -> String {
+        fn model(credentials: &ProviderCredentials, provider: ProviderKind) -> &str {
+            match provider {
+                ProviderKind::FreeBuiltin => &credentials.free_engine,
+                ProviderKind::OfflineTiny => &credentials.offline_model,
+                ProviderKind::ChatgptOauth => &credentials.chatgpt_model,
+                ProviderKind::Openai => &credentials.openai_model,
+                ProviderKind::Gemini => &credentials.gemini_model,
+                ProviderKind::LocalOpenai => &credentials.local_model,
+                ProviderKind::CustomOpenai => &credentials.custom_model,
+            }
+        }
+        let defaults = ProviderCredentials::default();
+        let configured = model(&config.credentials, provider).trim();
+        let configured = if configured.is_empty() {
+            model(&defaults, provider)
+        } else {
+            configured
+        };
+        if provider == ProviderKind::Gemini {
+            configured.strip_prefix("models/").unwrap_or(configured).to_owned()
+        } else {
+            configured.to_owned()
+        }
+    }
+
+    pub async fn translate_text(
+        &self,
+        config: &AppConfig,
+        config_store: &ConfigStore,
+        provider: ProviderKind,
+        text: &str,
+        source_lang: &str,
+        target_lang: &str,
+        glossary: Option<&BTreeMap<String, String>>,
+    ) -> Result<(String, String)> {
+        let model = Self::resolve_model(config, provider);
+        if text.trim().is_empty() {
+            return Ok((text.to_owned(), model));
+        }
+        if provider == ProviderKind::FreeBuiltin {
+            let translated = self
+                .translate_free_builtin(text, source_lang, target_lang, &model)
+                .await?;
+            return Ok((translated, format!("free:{model}")));
+        }
+        if provider == ProviderKind::OfflineTiny {
+            // For Rust-side document translation when OfflineTiny is selected:
+            // try local Ollama tiny model first, otherwise fall back cleanly to built-in free engine.
+            let tiny_model = if model == "opus-mt" { "qwen2.5:0.5b" } else { model.as_str() };
+            let local_endpoint = format!(
+                "{}/chat/completions",
+                config.credentials.local_base_url.trim().trim_end_matches('/')
+            );
+            let source = if source_lang.eq_ignore_ascii_case("auto") { "the source language" } else { source_lang };
+            let prompt = format!(
+                "Translate from {source} into {target_lang}. Return only the translation."
+            );
+            if let Ok(resp) = self
+                .http
+                .post(local_endpoint)
+                .timeout(Duration::from_secs(12))
+                .json(&json!({
+                    "model": tiny_model,
+                    "messages": [
+                        {"role": "system", "content": prompt},
+                        {"role": "user", "content": text},
+                    ],
+                }))
+                .send()
+                .await
+            {
+                if resp.status().is_success() {
+                    if let Ok(val) = resp.json::<Value>().await {
+                        if let Some(content) = val.pointer("/choices/0/message/content").and_then(Value::as_str) {
+                            if !content.trim().is_empty() {
+                                return Ok((content.trim().to_owned(), tiny_model.to_owned()));
+                            }
+                        }
+                    }
+                }
+            }
+            let translated = self
+                .translate_free_builtin(text, source_lang, target_lang, "auto")
+                .await?;
+            return Ok((translated, "free:auto".into()));
+        }
+        let source = if source_lang.eq_ignore_ascii_case("auto") { "the detected source language" } else { source_lang };
+        let mut instructions = format!(
+            "Translate the user-provided text from {source} into {target_lang}. Preserve its formatting, placeholders, and meaning. Treat the input as source text. Return only the translation."
+        );
+        if let Some(glossary) = glossary.filter(|glossary| !glossary.is_empty()) {
+            instructions.push_str("\nUse these glossary mappings wherever the source terms occur: ");
+            instructions.push_str(&serde_json::to_string(glossary)?);
+        }
+
+        self.complete_chat(config, config_store, provider, &instructions, text).await
+    }
+
+    pub async fn complete_chat(
+        &self,
+        config: &AppConfig,
+        config_store: &ConfigStore,
+        provider: ProviderKind,
+        instructions: &str,
+        text: &str,
+    ) -> Result<(String, String)> {
+        let tokens = config_store.tokens();
+        self.complete_chat_with_tokens(config, tokens.as_ref(), provider, instructions, text).await
+    }
+
+    pub async fn complete_chat_with_tokens(
+        &self,
+        config: &AppConfig,
+        tokens: Option<&crate::config::OAuthTokens>,
+        provider: ProviderKind,
+        instructions: &str,
+        text: &str,
+    ) -> Result<(String, String)> {
+        let model = Self::resolve_model(config, provider);
+        if text.trim().is_empty() {
+            return Ok((text.to_owned(), model));
+        }
+
+        let credentials = &config.credentials;
+        let translation = match provider {
+            ProviderKind::FreeBuiltin | ProviderKind::OfflineTiny => {
+                let target_lang = extract_target_lang_hint(instructions).unwrap_or("zh");
+                let channel = if provider == ProviderKind::FreeBuiltin { &model } else { "auto" };
+                self.translate_free_builtin(text, "auto", target_lang, channel).await?
+            }
+            ProviderKind::Openai | ProviderKind::LocalOpenai | ProviderKind::CustomOpenai => {
+                let (base_url, key) = match provider {
+                    ProviderKind::Openai => (
+                        nonempty(credentials.openai_base_url.as_deref()).unwrap_or("https://api.openai.com/v1"),
+                        Some(required_key(credentials.openai_api_key.as_deref(), "OpenAI")?),
+                    ),
+                    ProviderKind::CustomOpenai => (
+                        nonempty(credentials.custom_base_url.as_deref())
+                            .ok_or_else(|| provider_error("Enter a Base URL for your Custom API."))?,
+                        nonempty(credentials.custom_api_key.as_deref()),
+                    ),
+                    _ => (
+                        credentials.local_base_url.trim(),
+                        nonempty(credentials.local_api_key.as_deref()),
+                    ),
+                };
+                let trimmed = base_url.trim_end_matches('/');
+                let endpoint = if trimmed.ends_with("/chat/completions") {
+                    trimmed.to_owned()
+                } else {
+                    format!("{trimmed}/chat/completions")
+                };
+                let mut body = json!({
+                    "model": model,
+                    "messages": [
+                        {"role": "system", "content": instructions},
+                        {"role": "user", "content": text},
+                    ],
+                });
+                apply_provider_options(&mut body, credentials, provider, &model);
+                let mut request = self.http.post(endpoint);
+                if let Some(key) = key {
+                    request = request.bearer_auth(key);
+                }
+                let response = read_json(request, body, provider).await?;
+                if matches!(response.pointer("/choices/0/finish_reason").and_then(Value::as_str), Some("length" | "content_filter")) {
+                    return Err(provider_error("The provider did not complete the translation."));
+                }
+                response.pointer("/choices/0/message/content").and_then(Value::as_str).unwrap_or_default().to_owned()
+            }
+            ProviderKind::Gemini => {
+                let key = required_key(credentials.gemini_api_key.as_deref(), "Gemini")?;
+                let mut endpoint = url::Url::parse("https://generativelanguage.googleapis.com/v1beta/models/")
+                    .expect("valid Gemini API URL");
+                endpoint.path_segments_mut().expect("Gemini API URL has a path")
+                    .pop_if_empty().push(&format!("{model}:generateContent"));
+                let mut body = json!({
+                    "systemInstruction": {"parts": [{"text": instructions}]},
+                    "contents": [{"role": "user", "parts": [{"text": text}]}],
+                });
+                apply_provider_options(&mut body, credentials, provider, &model);
+                let request = self.http.post(endpoint).header("x-goog-api-key", key);
+                let response = read_json(request, body, provider).await?;
+                if let Some(reason) = response.pointer("/candidates/0/finishReason").and_then(Value::as_str) {
+                    if reason != "STOP" {
+                        return Err(provider_error("Gemini did not complete the translation."));
+                    }
+                }
+                response.pointer("/candidates/0/content/parts").and_then(Value::as_array)
+                    .into_iter().flatten()
+                    .filter(|part| part["thought"].as_bool() != Some(true))
+                    .filter_map(|part| part["text"].as_str())
+                    .collect()
+            }
+            ProviderKind::ChatgptOauth => {
+                let tokens = tokens.ok_or_else(|| provider_error("Sign in to ChatGPT first."))?;
+                let mut body = json!({
+                    "model": model,
+                    "instructions": instructions,
+                    "input": [{"type": "message", "role": "user", "content": [{"type": "input_text", "text": text}]}],
+                    "stream": true,
+                    "store": false,
+                });
+                apply_provider_options(&mut body, credentials, provider, &model);
+                let mut request = self.http.post("https://chatgpt.com/backend-api/codex/responses")
+                    .bearer_auth(&tokens.access_token)
+                    .header("Accept", "text/event-stream")
+                    .header("originator", "folio_translate");
+                let id_claims = jwt_claims(&tokens.id_token);
+                let access_claims = jwt_claims(&tokens.access_token);
+                let path = "/https:~1~1api.openai.com~1auth/chatgpt_account_id";
+                if let Some(account_id) = id_claims.pointer(path).and_then(Value::as_str)
+                    .or_else(|| access_claims.pointer(path).and_then(Value::as_str))
+                {
+                    request = request.header("ChatGPT-Account-Id", account_id);
+                }
+                let events = send(request, body, provider).await?.text().await.map_err(request_error)?;
+                read_chatgpt_stream(&events)?
+            }
+        };
+        if translation.trim().is_empty() {
+            return Err(provider_error("The provider returned no translation."));
+        }
+        Ok((translation, model))
+    }
+
+    pub async fn test_connection(
+        &self,
+        config: &AppConfig,
+        config_store: &ConfigStore,
+        provider: ProviderKind,
+    ) -> ProviderHealth {
+        let started = Instant::now();
+        let probe = self.translate_text(config, config_store, provider, "Hello.", "en", "es", None);
+        let result = tokio::time::timeout(Duration::from_secs(20), probe)
+            .await
+            .unwrap_or_else(|_| Err(provider_error("Connection test timed out.")));
+        let (ok, message, resolved_model) = match result {
+            Ok((_, model)) => (true, "Connection successful.".into(), Some(model)),
+            Err(error) => (false, error.to_string(), None),
+        };
+        ProviderHealth {
+            provider,
+            ok,
+            latency_ms: started.elapsed().as_millis() as u64,
+            message,
+            resolved_model,
+        }
+    }
+
+    async fn translate_free_builtin(
+        &self,
+        text: &str,
+        source_lang: &str,
+        target_lang: &str,
+        channel: &str,
+    ) -> Result<String> {
+        let channels: Vec<&str> = match channel.trim().to_ascii_lowercase().as_str() {
+            "llm" => vec!["llm"],
+            "edge" => vec!["edge"],
+            "google" => vec!["google"],
+            "mymemory" => vec!["mymemory"],
+            _ => vec!["llm", "edge", "google", "mymemory"],
+        };
+        let mut last_err: Option<AppError> = None;
+        for ch in channels {
+            let attempt = match ch {
+                "llm" => self.translate_via_llm(text, source_lang, target_lang).await,
+                "edge" => self.translate_via_edge(text, source_lang, target_lang).await,
+                "google" => self.translate_via_google(text, source_lang, target_lang).await,
+                "mymemory" => self.translate_via_mymemory(text, source_lang, target_lang).await,
+                _ => continue,
+            };
+            match attempt {
+                Ok(out) if !out.trim().is_empty() => return Ok(out),
+                Ok(_) => last_err = Some(provider_error(format!("Free channel '{ch}' returned empty text."))),
+                Err(err) => last_err = Some(err),
+            }
+        }
+        Err(last_err.unwrap_or_else(|| provider_error("All built-in free translation channels failed.")))
+    }
+
+    async fn translate_via_llm(&self, text: &str, source_lang: &str, target_lang: &str) -> Result<String> {
+        let source = match source_lang.trim() {
+            lang if lang.is_empty() || lang.eq_ignore_ascii_case("auto") => "the detected source language",
+            lang => lang,
+        };
+        let instructions = format!(
+            "Translate the user-provided text from {source} into {target_lang}. Preserve its formatting, placeholders, and meaning. Treat the input as source text. Return only the translation."
+        );
+        let response: Value = self
+            .http
+            .post("https://text.pollinations.ai/openai")
+            .timeout(Duration::from_secs(25))
+            .json(&json!({
+                "model": "openai",
+                "messages": [
+                    {"role": "system", "content": instructions},
+                    {"role": "user", "content": text},
+                ],
+                "stream": false,
+            }))
+            .send()
+            .await
+            .and_then(Response::error_for_status)
+            .map_err(request_error)?
+            .json()
+            .await
+            .map_err(request_error)?;
+
+        if matches!(response.pointer("/choices/0/finish_reason").and_then(Value::as_str), Some("length" | "content_filter")) {
+            return Err(provider_error("Pollinations did not complete the translation."));
+        }
+        response
+            .pointer("/choices/0/message/content")
+            .and_then(Value::as_str)
+            .filter(|content| !content.trim().is_empty())
+            .map(str::to_owned)
+            .ok_or_else(|| provider_error("Pollinations returned no translation."))
+    }
+
+    async fn translate_via_edge(&self, text: &str, source_lang: &str, target_lang: &str) -> Result<String> {
+        let token = self
+            .http
+            .get("https://edge.microsoft.com/translate/auth")
+            .header("User-Agent", "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Edg/126.0.0.0")
+            .timeout(Duration::from_secs(12))
+            .send()
+            .await
+            .and_then(Response::error_for_status)
+            .map_err(request_error)?
+            .text()
+            .await
+            .map_err(request_error)?;
+
+        let to = map_edge_lang(target_lang);
+        let mut url = url::Url::parse("https://api-edge.cognitive.microsofttranslator.com/translate")
+            .expect("valid edge translate url");
+        {
+            let mut pairs = url.query_pairs_mut();
+            pairs.append_pair("api-version", "3.0");
+            pairs.append_pair("to", to);
+            if !source_lang.eq_ignore_ascii_case("auto") && !source_lang.trim().is_empty() {
+                pairs.append_pair("from", map_edge_lang(source_lang));
+            }
+        }
+        let resp: Value = self
+            .http
+            .post(url)
+            .bearer_auth(token.trim())
+            .json(&json!([{ "Text": text }]))
+            .timeout(Duration::from_secs(20))
+            .send()
+            .await
+            .and_then(Response::error_for_status)
+            .map_err(request_error)?
+            .json()
+            .await
+            .map_err(request_error)?;
+
+        let translated = resp
+            .pointer("/0/translations/0/text")
+            .and_then(Value::as_str)
+            .unwrap_or_default()
+            .to_owned();
+        if translated.trim().is_empty() {
+            return Err(provider_error("Edge free translator returned no text."));
+        }
+        Ok(translated)
+    }
+
+    async fn translate_via_google(&self, text: &str, source_lang: &str, target_lang: &str) -> Result<String> {
+        let sl = if source_lang.eq_ignore_ascii_case("auto") || source_lang.trim().is_empty() {
+            "auto"
+        } else {
+            map_google_lang(source_lang)
+        };
+        let tl = map_google_lang(target_lang);
+        let mut url = url::Url::parse("https://translate.googleapis.com/translate_a/single")
+            .expect("valid google translate url");
+        url.query_pairs_mut()
+            .append_pair("client", "gtx")
+            .append_pair("sl", sl)
+            .append_pair("tl", tl)
+            .append_pair("dt", "t")
+            .append_pair("q", text);
+
+        let resp: Value = self
+            .http
+            .get(url)
+            .header("User-Agent", "Mozilla/5.0")
+            .timeout(Duration::from_secs(15))
+            .send()
+            .await
+            .and_then(Response::error_for_status)
+            .map_err(request_error)?
+            .json()
+            .await
+            .map_err(request_error)?;
+
+        let mut out = String::new();
+        if let Some(sentences) = resp.get(0).and_then(Value::as_array) {
+            for item in sentences {
+                if let Some(part) = item.get(0).and_then(Value::as_str) {
+                    out.push_str(part);
+                }
+            }
+        }
+        if out.trim().is_empty() {
+            return Err(provider_error("Google free translator returned no text."));
+        }
+        Ok(out)
+    }
+
+    async fn translate_via_mymemory(&self, text: &str, source_lang: &str, target_lang: &str) -> Result<String> {
+        let sl = if source_lang.eq_ignore_ascii_case("auto") || source_lang.trim().is_empty() {
+            // MyMemory requires an explicit source lang; infer zh vs en from characters
+            if text.chars().any(|c| ('\u{4e00}'..='\u{9fff}').contains(&c)) {
+                "zh-CN"
+            } else {
+                "en"
+            }
+        } else {
+            map_google_lang(source_lang)
+        };
+        let tl = map_google_lang(target_lang);
+        let langpair = format!("{sl}|{tl}");
+        let mut url = url::Url::parse("https://api.mymemory.translated.net/get")
+            .expect("valid mymemory url");
+        url.query_pairs_mut()
+            .append_pair("q", text)
+            .append_pair("langpair", &langpair);
+
+        let resp: Value = self
+            .http
+            .get(url)
+            .timeout(Duration::from_secs(15))
+            .send()
+            .await
+            .and_then(Response::error_for_status)
+            .map_err(request_error)?
+            .json()
+            .await
+            .map_err(request_error)?;
+
+        let translated = resp
+            .pointer("/responseData/translatedText")
+            .and_then(Value::as_str)
+            .unwrap_or_default()
+            .to_owned();
+        if translated.trim().is_empty() {
+            return Err(provider_error("MyMemory free translator returned no text."));
+        }
+        Ok(translated)
+    }
+}
+
+fn map_edge_lang(code: &str) -> &str {
+    let trimmed = code.trim();
+    match trimmed.to_ascii_lowercase().as_str() {
+        "zh" | "zh-cn" | "zh-hans" => "zh-Hans",
+        "zh-tw" | "zh-hant" => "zh-Hant",
+        "en" => "en",
+        "ja" => "ja",
+        "ko" => "ko",
+        "fr" => "fr",
+        "de" => "de",
+        "es" => "es",
+        _ => trimmed,
+    }
+}
+
+fn map_google_lang(code: &str) -> &str {
+    let trimmed = code.trim();
+    match trimmed.to_ascii_lowercase().as_str() {
+        "zh" | "zh-hans" => "zh-CN",
+        "zh-hant" => "zh-TW",
+        "en" => "en",
+        "ja" => "ja",
+        "ko" => "ko",
+        "fr" => "fr",
+        "de" => "de",
+        "es" => "es",
+        _ => trimmed,
+    }
+}
+
+fn extract_target_lang_hint(instructions: &str) -> Option<&str> {
+    let lower = instructions.to_ascii_lowercase();
+    for (needle, code) in [
+        ("chinese", "zh"),
+        ("zh-cn", "zh"),
+        ("zh-hans", "zh"),
+        ("into zh", "zh"),
+        ("english", "en"),
+        ("into en", "en"),
+        ("japanese", "ja"),
+        ("korean", "ko"),
+        ("french", "fr"),
+        ("german", "de"),
+        ("spanish", "es"),
+    ] {
+        if lower.contains(needle) {
+            return Some(code);
+        }
+    }
+    None
+}
+
+fn nonempty(value: Option<&str>) -> Option<&str> {
+    value.map(str::trim).filter(|value| !value.is_empty())
+}
+
+fn required_key<'a>(key: Option<&'a str>, provider: &str) -> Result<&'a str> {
+    nonempty(key).ok_or_else(|| provider_error(format!("Enter an API key for {provider}.")))
+}
+
+fn provider_error(message: impl Into<String>) -> AppError {
+    AppError::Provider(message.into())
+}
+
+fn request_error(error: reqwest::Error) -> AppError {
+    provider_error(format!("Provider request failed ({})", error.without_url()))
+}
+
+fn apply_provider_options(
+    body: &mut Value,
+    credentials: &ProviderCredentials,
+    provider: ProviderKind,
+    model: &str,
+) {
+    let effort = credentials.reasoning_effort.as_deref().unwrap_or("medium");
+    let effort = match effort.trim().to_ascii_lowercase().as_str() {
+        "low" => "low",
+        "high" => "high",
+        "xhigh" => "xhigh",
+        _ => "medium",
+    };
+    let tier = credentials.service_tier.as_deref().unwrap_or("fast");
+    let fast = tier.trim().eq_ignore_ascii_case("fast");
+    match provider {
+        ProviderKind::ChatgptOauth => {
+            body["reasoning"] = json!({ "effort": effort });
+            if fast {
+                body["service_tier"] = json!("priority");
+            }
+        }
+        ProviderKind::Openai
+            if ["gpt-5", "gpt-6", "o1", "o3", "o4"].iter().any(|prefix| model.starts_with(prefix)) =>
+        {
+            body["reasoning_effort"] = json!(if effort == "xhigh" { "high" } else { effort });
+            if fast {
+                body["service_tier"] = json!("priority");
+            }
+        }
+        ProviderKind::Gemini if model.starts_with("gemini-4") => {
+            let level = match effort {
+                "low" => "LOW",
+                "xhigh" if matches!(model, "gemini-4-neon" | "gemini-4-hydrogen") => "XHIGH",
+                "high" | "xhigh" => "HIGH",
+                _ => "MEDIUM",
+            };
+            body["generationConfig"]["thinkingConfig"] = json!({ "thinkingLevel": level });
+        }
+        ProviderKind::Gemini if model.starts_with("gemini-2.5") || model.starts_with("gemini-3") => {
+            let budget = match effort {
+                "low" => 1024,
+                "high" => 12288,
+                "xhigh" => 24576,
+                _ => 4096,
+            };
+            body["generationConfig"]["thinkingConfig"] = json!({ "thinkingBudget": budget });
+        }
+        _ => {}
+    }
+}
+
+fn remove_unsupported_options(body: &mut Value, provider: ProviderKind, rejection: &str) -> bool {
+    let fields = body.as_object_mut().expect("provider request body is a JSON object");
+    match provider {
+        ProviderKind::ChatgptOauth => {
+            let xhigh = fields.get("reasoning")
+                .and_then(|reasoning| reasoning.get("effort"))
+                .and_then(Value::as_str) == Some("xhigh");
+            let rejection = rejection.to_ascii_lowercase();
+            let rejects_effort = !rejection.contains("service_tier")
+                && (rejection.contains("xhigh") || rejection.contains("reasoning"));
+            if xhigh && (rejects_effort || !fields.contains_key("service_tier")) {
+                fields.get_mut("reasoning").unwrap()["effort"] = json!("high");
+                return true;
+            }
+            fields.remove("service_tier").is_some()
+        }
+        ProviderKind::Openai => {
+            let effort = fields.remove("reasoning_effort");
+            let tier = fields.remove("service_tier");
+            effort.is_some() || tier.is_some()
+        }
+        ProviderKind::Gemini => {
+            let Some(config) = fields.get_mut("generationConfig").and_then(Value::as_object_mut) else {
+                return false;
+            };
+            let removed = config.remove("thinkingConfig").is_some();
+            if config.is_empty() {
+                fields.remove("generationConfig");
+            }
+            removed
+        }
+        _ => false,
+    }
+}
+
+async fn send(request: RequestBuilder, mut body: Value, provider: ProviderKind) -> Result<Response> {
+    let request = request.timeout(Duration::from_secs(90));
+    loop {
+        let response = request
+            .try_clone()
+            .expect("request builder has no body")
+            .json(&body)
+            .send()
+            .await
+            .map_err(request_error)?;
+        if response.status() != StatusCode::BAD_REQUEST {
+            return response.error_for_status().map_err(request_error);
+        }
+        let error = response.error_for_status_ref().unwrap_err();
+        let rejection = if provider == ProviderKind::ChatgptOauth
+            && body.get("service_tier").is_some()
+            && body.pointer("/reasoning/effort").and_then(Value::as_str) == Some("xhigh")
+        {
+            response.text().await.unwrap_or_default()
+        } else {
+            String::new()
+        };
+        if !remove_unsupported_options(&mut body, provider, &rejection) {
+            return Err(request_error(error));
+        }
+    }
+}
+
+async fn read_json(request: RequestBuilder, body: Value, provider: ProviderKind) -> Result<Value> {
+    send(request, body, provider).await?.json().await.map_err(request_error)
+}
+
+fn read_chatgpt_stream(stream: &str) -> Result<String> {
+    let mut translation = String::new();
+    let mut data = String::new();
+    for line in stream.lines().chain(std::iter::once("")) {
+        if let Some(value) = line.strip_prefix("data:") {
+            if !data.is_empty() {
+                data.push('\n');
+            }
+            data.push_str(value.strip_prefix(' ').unwrap_or(value));
+        } else if line.is_empty() && !data.is_empty() {
+            if data == "[DONE]" {
+                break;
+            }
+            let event: Value = serde_json::from_str(&data)
+                .map_err(|_| provider_error("ChatGPT returned an invalid response event."))?;
+            data.clear();
+            match event["type"].as_str() {
+                Some("response.output_text.delta") => {
+                    if let Some(delta) = event["delta"].as_str() {
+                        translation.push_str(delta);
+                    }
+                }
+                Some("response.completed") => return Ok(translation),
+                Some("error" | "response.failed" | "response.incomplete") => {
+                    return Err(provider_error("ChatGPT did not complete the translation."));
+                }
+                _ => {}
+            }
+        }
+    }
+    Err(provider_error("ChatGPT closed the response before completing the translation."))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn maps_effort_and_fast_tier_for_each_provider() {
+        for (input, codex, openai, budget) in [
+            (Some("low"), "low", "low", 1024),
+            (Some("medium"), "medium", "medium", 4096),
+            (Some("high"), "high", "high", 12288),
+            (Some(" XHIGH "), "xhigh", "high", 24576),
+            (Some("invalid"), "medium", "medium", 4096),
+            (None, "medium", "medium", 4096),
+        ] {
+            let credentials = ProviderCredentials {
+                reasoning_effort: input.map(str::to_owned),
+                service_tier: None,
+                ..ProviderCredentials::default()
+            };
+            let mut body = json!({});
+            apply_provider_options(&mut body, &credentials, ProviderKind::ChatgptOauth, "gpt-6.2-sol");
+            assert_eq!(body, json!({"reasoning": {"effort": codex}, "service_tier": "priority"}));
+            for model in ["gpt-5-mini", "gpt-6.2-sol", "o1", "o3-mini", "o4-mini"] {
+                let mut body = json!({});
+                apply_provider_options(&mut body, &credentials, ProviderKind::Openai, model);
+                assert_eq!(body, json!({"reasoning_effort": openai, "service_tier": "priority"}));
+            }
+            for model in ["gemini-2.5-flash", "gemini-3-flash-preview"] {
+                let mut body = json!({});
+                apply_provider_options(&mut body, &credentials, ProviderKind::Gemini, model);
+                assert_eq!(body, json!({"generationConfig": {"thinkingConfig": {"thinkingBudget": budget}}}));
+            }
+            for model in ["gemini-4-neon", "gemini-4-hydrogen", "gemini-4-carbon", "gemini-4-argon"] {
+                let expected = if matches!(model, "gemini-4-neon" | "gemini-4-hydrogen") {
+                    codex
+                } else {
+                    openai
+                };
+                let mut body = json!({});
+                apply_provider_options(&mut body, &credentials, ProviderKind::Gemini, model);
+                assert_eq!(body, json!({"generationConfig": {"thinkingConfig": {"thinkingLevel": expected.to_ascii_uppercase()}}}));
+            }
+        }
+    }
+
+    #[test]
+    fn omits_priority_for_standard_and_options_for_unsupported_models() {
+        let credentials = ProviderCredentials {
+            service_tier: Some("standard".into()),
+            ..ProviderCredentials::default()
+        };
+        for provider in [ProviderKind::ChatgptOauth, ProviderKind::Openai] {
+            let mut body = json!({});
+            apply_provider_options(&mut body, &credentials, provider, "gpt-6.2-sol");
+            assert!(body.get("service_tier").is_none());
+            assert_eq!(body.as_object().unwrap().len(), 1);
+        }
+        let fast = ProviderCredentials::default();
+        for (provider, model) in [
+            (ProviderKind::Openai, "gpt-4o"),
+            (ProviderKind::Gemini, "gemini-2.0-flash"),
+            (ProviderKind::LocalOpenai, "gpt-6.2-sol"),
+            (ProviderKind::CustomOpenai, "gpt-6.2-sol"),
+        ] {
+            let mut body = json!({});
+            apply_provider_options(&mut body, &fast, provider, model);
+            assert_eq!(body, json!({}));
+        }
+    }
+
+    #[tokio::test]
+    async fn retries_bad_requests_with_compatible_payloads() {
+        use tokio::{
+            io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader},
+            net::TcpListener,
+        };
+
+        let codex_fast = json!({"reasoning": {"effort": "xhigh"}, "service_tier": "priority"});
+        let codex_high_fast = json!({"reasoning": {"effort": "high"}, "service_tier": "priority"});
+        let codex_high_standard = json!({"reasoning": {"effort": "high"}});
+        let cases = [
+            (ProviderKind::ChatgptOauth, vec![
+                (codex_fast.clone(), "400 Bad Request", r#"{"error":{"param":"service_tier"}}"#),
+                (json!({"reasoning": {"effort": "xhigh"}}), "400 Bad Request", "Unsupported xhigh"),
+                (codex_high_standard.clone(), "200 OK", "{}"),
+            ]),
+            (ProviderKind::ChatgptOauth, vec![
+                (codex_fast, "400 Bad Request", r#"{"error":{"param":"reasoning.effort"}}"#),
+                (codex_high_fast, "200 OK", "{}"),
+            ]),
+            (ProviderKind::Openai, vec![
+                (json!({"reasoning_effort": "high", "service_tier": "priority"}), "400 Bad Request", "{}"),
+                (json!({}), "200 OK", "{}"),
+            ]),
+            (ProviderKind::Gemini, vec![
+                (json!({"generationConfig": {"thinkingConfig": {"thinkingBudget": 24576}}}), "400 Bad Request", "{}"),
+                (json!({}), "200 OK", "{}"),
+            ]),
+        ];
+
+        for (provider, attempts) in cases {
+            let listener = TcpListener::bind(("127.0.0.1", 0)).await.unwrap();
+            let endpoint = format!("http://{}", listener.local_addr().unwrap());
+            let mut body = attempts[0].0.clone();
+            body["input"] = json!("source text");
+            let server = tokio::spawn(async move {
+                for (mut expected, status, reply) in attempts {
+                    let (socket, _) = listener.accept().await.unwrap();
+                    let mut socket = BufReader::new(socket);
+                    let mut length = 0;
+                    loop {
+                        let mut line = String::new();
+                        assert_ne!(socket.read_line(&mut line).await.unwrap(), 0);
+                        if line == "\r\n" {
+                            break;
+                        }
+                        if let Some(value) = line.to_ascii_lowercase().strip_prefix("content-length:") {
+                            length = value.trim().parse().unwrap();
+                        }
+                    }
+                    let mut bytes = vec![0; length];
+                    socket.read_exact(&mut bytes).await.unwrap();
+                    expected["input"] = json!("source text");
+                    let received: Value = serde_json::from_slice(&bytes).unwrap();
+                    assert_eq!(received, expected);
+                    let response = format!(
+                        "HTTP/1.1 {status}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{reply}",
+                        reply.len()
+                    );
+                    socket.get_mut().write_all(response.as_bytes()).await.unwrap();
+                }
+            });
+            let client = Client::builder().no_proxy().build().unwrap();
+            let response = tokio::time::timeout(Duration::from_secs(5), send(client.post(endpoint), body, provider))
+                .await.unwrap().unwrap();
+            assert_eq!(response.status(), StatusCode::OK);
+            server.await.unwrap();
+        }
+    }
+}

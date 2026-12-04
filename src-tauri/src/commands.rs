@@ -1,0 +1,695 @@
+use std::{
+    collections::HashMap,
+    fs,
+    path::{Path, PathBuf},
+    sync::{Arc, Mutex},
+    time::Instant,
+};
+
+use chrono::Utc;
+use futures_util::{stream, StreamExt};
+use serde::{Deserialize, Serialize};
+use sha2::{Digest, Sha256};
+use tauri::{AppHandle, Emitter, Manager, State};
+use tokio::sync::RwLock;
+use tokio_util::sync::CancellationToken;
+use uuid::Uuid;
+
+use crate::{
+    cache::Cache as TranslationCache,
+    config::ConfigStore,
+    documents,
+    engines::{babeldoc, local_llm::LocalLlm, ocr},
+    error::{AppError, Result},
+    models::{
+        AppConfig, BilingualDocumentArtifact, BilingualSegment, BlockType, CacheStats, ComposeLayoutRequest, ComposedOutput,
+        DocumentErrorEvent, DocumentFormat, DocumentJobStarted, DocumentMeta,
+        DocumentTranslateRequest, EngineEnvironmentStatus, ExportDocumentRequest, ExportResult,
+        JobProgressEvent, JobStage, OAuthSessionInfo, ProviderCredentials, ProviderHealth,
+        ProviderKind, RateLimitConfig, TextTranslateRequest, TextTranslateResponse,
+    },
+    oauth,
+    providers::TranslationProviderClient,
+    rate_limiter::GentleRateLimiter,
+};
+
+const SEGMENT_ENGINE: &str = "segments";
+const BABELDOC_ENGINE: &str = "babeldoc";
+
+pub struct AppState {
+    pub(crate) app_data_dir: PathBuf,
+    pub(crate) resource_dir: Option<PathBuf>,
+    pub(crate) config: RwLock<ConfigStore>,
+    pub(crate) cache: Arc<TranslationCache>,
+    pub(crate) rate_limiter: Mutex<Arc<GentleRateLimiter>>,
+    pub(crate) provider_client: Arc<TranslationProviderClient>,
+    pub(crate) cancel_tokens: Mutex<HashMap<String, CancellationToken>>,
+    pub(crate) local_llm: LocalLlm,
+}
+
+#[derive(Deserialize, Serialize)]
+#[serde(remote = "AppConfig", rename_all = "camelCase")]
+struct AppConfigPayload {
+    active_provider: ProviderKind,
+    default_source_lang: String,
+    default_target_lang: String,
+    credentials: ProviderCredentials,
+    rate_limit: RateLimitConfig,
+    enable_cache: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    babeldoc_path: Option<String>,
+    #[serde(default, rename = "chatgptOAuth", alias = "chatgptOauth")]
+    chatgpt_oauth: OAuthSessionInfo,
+}
+
+#[derive(Deserialize, Serialize)]
+#[serde(transparent)]
+pub struct IpcAppConfig(#[serde(with = "AppConfigPayload")] AppConfig);
+
+#[tauri::command]
+pub async fn get_app_config(state: State<'_, AppState>) -> Result<IpcAppConfig> {
+    Ok(IpcAppConfig(state.config.read().await.config()))
+}
+
+#[tauri::command]
+pub async fn save_app_config(
+    state: State<'_, AppState>,
+    config: IpcAppConfig,
+) -> Result<IpcAppConfig> {
+    let mut store = state.config.write().await;
+    let mut limiter = state.rate_limiter.lock().map_err(|_| AppError::State)?;
+    let config = store.save(config.0)?;
+    *limiter = Arc::new(GentleRateLimiter::new(config.rate_limit));
+    Ok(IpcAppConfig(config))
+}
+
+#[tauri::command]
+pub async fn start_chatgpt_oauth(
+    app: AppHandle,
+    state: State<'_, AppState>,
+) -> Result<OAuthSessionInfo> {
+    let mut store = state.config.write().await;
+    let session = oauth::start_chatgpt_oauth(&app, &mut store, state.provider_client.http()).await?;
+    let _ = app.emit("auth:updated", session.clone());
+    Ok(session)
+}
+
+#[tauri::command]
+pub async fn disconnect_chatgpt_oauth(app: AppHandle, state: State<'_, AppState>) -> Result<()> {
+    let mut store = state.config.write().await;
+    let session = oauth::disconnect_chatgpt_oauth(&mut store)?;
+    let _ = app.emit("auth:updated", session);
+    Ok(())
+}
+
+#[tauri::command]
+pub async fn test_provider_connection(
+    state: State<'_, AppState>,
+    provider: ProviderKind,
+) -> Result<ProviderHealth> {
+    let store = state.config.read().await;
+    Ok(state.provider_client.test_connection(&store.config(), &store, provider).await)
+}
+
+#[tauri::command]
+pub async fn detect_engines(state: State<'_, AppState>) -> Result<EngineEnvironmentStatus> {
+    let config = state.config.read().await.config();
+    Ok(babeldoc::detect_engines(
+        config.babeldoc_path.as_deref(),
+        Some(&state.app_data_dir),
+        state.resource_dir.as_deref(),
+    )
+    .await)
+}
+
+#[tauri::command]
+pub async fn install_babeldoc(state: State<'_, AppState>) -> Result<EngineEnvironmentStatus> {
+    babeldoc::install_babeldoc(&state.app_data_dir, state.resource_dir.as_deref()).await
+}
+
+#[tauri::command]
+pub async fn translate_text(
+    state: State<'_, AppState>,
+    req: TextTranslateRequest,
+) -> Result<TextTranslateResponse> {
+    let started = Instant::now();
+    let config = state.config.read().await.config();
+    let provider = req.provider.unwrap_or(config.active_provider);
+    let model = TranslationProviderClient::resolve_model(&config, provider);
+    let (translated_text, cached) = translate_cached(&state, &config, provider, &model, &req).await?;
+    Ok(TextTranslateResponse {
+        translated_text,
+        detected_source_lang: None,
+        provider,
+        model,
+        cached,
+        elapsed_ms: started.elapsed().as_millis() as u64,
+    })
+}
+
+async fn translate_cached(
+    state: &AppState,
+    config: &AppConfig,
+    provider: ProviderKind,
+    model: &str,
+    req: &TextTranslateRequest,
+) -> Result<(String, bool)> {
+    match lookup_translation(state, config, provider, model, req)? {
+        CachedTranslation::Ready(text, cached) => Ok((text, cached)),
+        CachedTranslation::Pending(key) => {
+            let text = translate_uncached(state, config, provider, req, key, true).await?;
+            Ok((text, false))
+        }
+    }
+}
+
+enum CachedTranslation {
+    Ready(String, bool),
+    Pending(Option<String>),
+}
+
+fn lookup_translation(
+    state: &AppState,
+    config: &AppConfig,
+    provider: ProviderKind,
+    model: &str,
+    req: &TextTranslateRequest,
+) -> Result<CachedTranslation> {
+    if req.text.trim().is_empty() {
+        return Ok(CachedTranslation::Ready(req.text.clone(), false));
+    }
+    if !config.enable_cache {
+        return Ok(CachedTranslation::Pending(None));
+    }
+    let mut key = TranslationCache::key(provider, model, &req.source_lang, &req.target_lang, &req.text)?;
+    if let Some(glossary) = req.glossary.as_ref().filter(|glossary| !glossary.is_empty()) {
+        key = hex::encode(Sha256::digest(serde_json::to_vec(&(key, glossary))?));
+    }
+    match state.cache.get_cached(&key)? {
+        Some(text) => Ok(CachedTranslation::Ready(text, true)),
+        None => Ok(CachedTranslation::Pending(Some(key))),
+    }
+}
+
+async fn translate_uncached(
+    state: &AppState,
+    config: &AppConfig,
+    provider: ProviderKind,
+    req: &TextTranslateRequest,
+    cache_key: Option<String>,
+    rate_limited: bool,
+) -> Result<String> {
+    let permit = if rate_limited {
+        let limiter = state.rate_limiter.lock().map_err(|_| AppError::State)?.clone();
+        Some(limiter.acquire().await?)
+    } else {
+        None
+    };
+    let store = state.config.read().await;
+    let (text, _) = state.provider_client.translate_text(
+        config,
+        &store,
+        provider,
+        &req.text,
+        &req.source_lang,
+        &req.target_lang,
+        req.glossary.as_ref(),
+    ).await?;
+    drop(store);
+    drop(permit);
+
+    if let Some(key) = cache_key {
+        state.cache.put_cached(&key, &text)?;
+    }
+    Ok(text)
+}
+
+#[tauri::command]
+pub async fn inspect_document(file_path: String) -> Result<DocumentMeta> {
+    tokio::task::spawn_blocking(move || documents::inspect_document(Path::new(&file_path))).await?
+}
+
+#[tauri::command]
+pub async fn start_document_translation(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    req: DocumentTranslateRequest,
+) -> Result<DocumentJobStarted> {
+    let meta = inspect_document(req.file_path.clone()).await?;
+    let job_id = Uuid::new_v4().to_string();
+    let cancellation = CancellationToken::new();
+    state.cancel_tokens.lock().map_err(|_| AppError::State)?
+        .insert(job_id.clone(), cancellation.clone());
+
+    tauri::async_runtime::spawn(run_document_job(
+        app,
+        job_id.clone(),
+        meta.clone(),
+        req,
+        cancellation,
+    ));
+    Ok(DocumentJobStarted { job_id, meta })
+}
+
+async fn run_document_job(
+    app: AppHandle,
+    job_id: String,
+    meta: DocumentMeta,
+    req: DocumentTranslateRequest,
+    cancellation: CancellationToken,
+) {
+    let state = app.state::<AppState>();
+    let use_babeldoc = meta.format == DocumentFormat::Pdf && req.use_babeldoc_for_pdf.unwrap_or(true);
+    let mut progress = JobProgressEvent {
+        job_id: job_id.clone(),
+        stage: JobStage::Parsing,
+        percent: 0.0,
+        completed_segments: 0,
+        total_segments: meta.segment_estimate,
+        cache_hits: 0,
+        engine: if use_babeldoc { BABELDOC_ENGINE } else { SEGMENT_ENGINE }.into(),
+        message: "正在解析文档...".into(),
+    };
+    emit_progress(&app, &progress);
+
+    let result = tokio::select! {
+        biased;
+        _ = cancellation.cancelled() => Err(AppError::Cancelled),
+        result = translate_document(&app, &state, meta, req, use_babeldoc, &cancellation, &mut progress) => result,
+    };
+    let result = match state.cancel_tokens.lock() {
+        Ok(mut tokens) => {
+            tokens.remove(&job_id);
+            if cancellation.is_cancelled() { Err(AppError::Cancelled) } else { result }
+        }
+        Err(_) => Err(AppError::State),
+    }.and_then(|artifact| {
+        state.cache.save_artifact(&artifact)?;
+        Ok(artifact)
+    });
+
+    match result {
+        Ok(artifact) => {
+            progress.stage = JobStage::Done;
+            progress.percent = 100.0;
+            progress.completed_segments = artifact.total_segments;
+            progress.total_segments = artifact.total_segments;
+            progress.cache_hits = artifact.cache_hits;
+            progress.message = "Translation complete".into();
+            emit_progress(&app, &progress);
+            let _ = app.emit("doc:completed", artifact);
+        }
+        Err(AppError::Cancelled) => {
+            progress.stage = JobStage::Cancelled;
+            progress.message = "Translation cancelled".into();
+            emit_progress(&app, &progress);
+        }
+        Err(error) => {
+            let message = error.to_string();
+            progress.stage = JobStage::Error;
+            progress.message = message.clone();
+            emit_progress(&app, &progress);
+            let _ = app.emit("doc:error", DocumentErrorEvent { job_id, message });
+        }
+    }
+}
+
+async fn translate_document(
+    app: &AppHandle,
+    state: &AppState,
+    meta: DocumentMeta,
+    req: DocumentTranslateRequest,
+    use_babeldoc: bool,
+    cancellation: &CancellationToken,
+    progress: &mut JobProgressEvent,
+) -> Result<BilingualDocumentArtifact> {
+    let config = state.config.read().await.config();
+    let provider = req.provider.unwrap_or(config.active_provider);
+    let model = TranslationProviderClient::resolve_model(&config, provider);
+    let original_path = std::path::absolute(&meta.file_path)?;
+    let translate_pdf_images = meta.format == DocumentFormat::Pdf && req.translate_images.unwrap_or(true);
+    let mut artifact = BilingualDocumentArtifact {
+        job_id: progress.job_id.clone(),
+        created_at: Utc::now(),
+        original_path: original_path.to_string_lossy().into_owned(),
+        meta,
+        source_lang: req.source_lang,
+        target_lang: req.target_lang,
+        provider,
+        model,
+        engine: progress.engine.clone(),
+        translated_mono_path: None,
+        segments: Vec::new(),
+        cache_hits: 0,
+        total_segments: 0,
+    };
+
+    if artifact.meta.format == DocumentFormat::Image {
+        progress.message = "正在识别图片中的文字…".into();
+        emit_progress(app, progress);
+        let texts = ocr::ocr_images(
+            &[original_path],
+            &artifact.source_lang,
+            state.resource_dir.as_deref(),
+        ).await?;
+        let figures = figure_segments(texts.into_iter().map(|text| (0, text)));
+        if figures.is_empty() {
+            return Err(AppError::Document("未在图片中识别到文字。请检查图片清晰度和所选源语言。".into()));
+        }
+        translate_figures(app, state, &config, &mut artifact, figures, progress).await?;
+        return Ok(artifact);
+    }
+
+    if use_babeldoc {
+        progress.stage = JobStage::Translating;
+        let output_dir = state.app_data_dir.join("jobs").join(&artifact.job_id);
+        let tokens = state.config.read().await.tokens();
+        let rate_limiter = state.rate_limiter.lock().map_err(|_| AppError::State)?.clone();
+        let progress_app = app.clone();
+        let progress_event = progress.clone();
+        let progress_cancel = cancellation.clone();
+        let bridge_ctx = babeldoc::BabeldocBridgeContext {
+            config: config.clone(),
+            tokens,
+            provider,
+            model: artifact.model.clone(),
+            cache: Arc::clone(&state.cache),
+            rate_limiter,
+            provider_client: Arc::clone(&state.provider_client),
+            translated: Default::default(),
+            cache_hits: Default::default(),
+            progress: Default::default(),
+            on_progress: Box::new(move |percent, message, completed_segments, cache_hits| {
+                if !progress_cancel.is_cancelled() {
+                    let event = JobProgressEvent {
+                        percent: if translate_pdf_images { percent * 0.9 } else { percent },
+                        message,
+                        completed_segments,
+                        total_segments: progress_event.total_segments.max(completed_segments),
+                        cache_hits,
+                        ..progress_event.clone()
+                    };
+                    emit_progress(&progress_app, &event);
+                }
+            }),
+        };
+        let result = babeldoc::translate_pdf_with_babeldoc(
+            &original_path,
+            &output_dir,
+            Some(&state.app_data_dir),
+            state.resource_dir.as_deref(),
+            &artifact.source_lang,
+            &artifact.target_lang,
+            translate_pdf_images,
+            bridge_ctx,
+        ).await;
+        match result {
+            Ok(output) => {
+                artifact.translated_mono_path = Some(output.translated_mono_path.to_string_lossy().into_owned());
+                artifact.total_segments = output.segments.len();
+                artifact.segments = output.segments;
+                if translate_pdf_images {
+                    progress.percent = 90.0;
+                    translate_pdf_figures(app, state, &config, &mut artifact, progress).await;
+                }
+                return Ok(artifact);
+            }
+            Err(_error) => {
+                artifact.engine = SEGMENT_ENGINE.into();
+                progress.engine = artifact.engine.clone();
+                progress.stage = JobStage::Parsing;
+                progress.message = "正在使用内置 PDF 引擎解析并翻译段落...".into();
+                emit_progress(app, progress);
+            }
+        }
+    }
+
+    let format = artifact.meta.format;
+    let segment_path = original_path.clone();
+    let mut segments = tokio::task::spawn_blocking(move || {
+        documents::extract_segments(&segment_path, format)
+    }).await??;
+    let total_segments = segments.len();
+    progress.stage = JobStage::Translating;
+    progress.total_segments = total_segments;
+    progress.completed_segments = 0;
+    progress.cache_hits = 0;
+    progress.percent = 0.0;
+    progress.message = format!("已解析 {total_segments} 段，正在检查本地译文缓存...");
+    emit_progress(app, progress);
+
+    let mut pending = Vec::new();
+    for (index, segment) in segments.iter_mut().enumerate() {
+        if cancellation.is_cancelled() {
+            return Err(AppError::Cancelled);
+        }
+        let request = TextTranslateRequest {
+            text: segment.source_text.clone(),
+            source_lang: artifact.source_lang.clone(),
+            target_lang: artifact.target_lang.clone(),
+            provider: Some(provider),
+            glossary: None,
+        };
+        match lookup_translation(state, &config, provider, &artifact.model, &request)? {
+            CachedTranslation::Ready(text, cached) => {
+                complete_segment(app, progress, segment, text, cached);
+            }
+            CachedTranslation::Pending(cache_key) => pending.push((index, request, cache_key)),
+        }
+    }
+
+    let rate_limited = provider != ProviderKind::LocalOpenai;
+    let concurrency = if rate_limited {
+        config.rate_limit.max_concurrency.clamp(1, 6)
+    } else {
+        1
+    };
+    let config = &config;
+    let mut translations = stream::iter(pending)
+        .map(|(index, request, cache_key)| async move {
+            let text = translate_uncached(
+                state, config, provider, &request, cache_key, rate_limited,
+            ).await?;
+            Ok::<_, AppError>((index, text))
+        })
+        .buffer_unordered(concurrency);
+    while let Some(result) = translations.next().await {
+        let (index, text) = result?;
+        complete_segment(app, progress, &mut segments[index], text, false);
+    }
+
+    artifact.cache_hits = progress.cache_hits;
+    artifact.total_segments = total_segments;
+    artifact.segments = segments;
+    if translate_pdf_images {
+        translate_pdf_figures(app, state, config, &mut artifact, progress).await;
+    }
+    Ok(artifact)
+}
+
+async fn translate_pdf_figures(
+    app: &AppHandle,
+    state: &AppState,
+    config: &AppConfig,
+    artifact: &mut BilingualDocumentArtifact,
+    progress: &mut JobProgressEvent,
+) {
+    progress.message = "正在提取 PDF 中的嵌入图片…".into();
+    emit_progress(app, progress);
+    let Ok(directory) = tempfile::tempdir() else { return };
+    let resource_dir = state.resource_dir.as_deref();
+    let images = ocr::extract_pdf_embedded_images(
+        Path::new(&artifact.original_path), directory.path(), resource_dir,
+    ).await;
+    if images.is_empty() {
+        return;
+    }
+    progress.message = format!("正在识别 PDF 中 {} 张图片的文字…", images.len());
+    emit_progress(app, progress);
+    let (page_indices, paths): (Vec<_>, Vec<_>) =
+        images.into_iter().map(|image| (image.page_index, image.path)).unzip();
+    let Ok(texts) = ocr::ocr_images(&paths, &artifact.source_lang, resource_dir).await else {
+        return;
+    };
+    let figures = figure_segments(page_indices.into_iter().zip(texts));
+    let _ = translate_figures(app, state, config, artifact, figures, progress).await;
+}
+
+fn figure_segments(texts: impl IntoIterator<Item = (usize, String)>) -> Vec<BilingualSegment> {
+    texts.into_iter().enumerate().filter_map(|(index, (page_index, text))| {
+        let text = text.trim();
+        (!text.is_empty()).then(|| BilingualSegment {
+            id: format!("figure:{page_index}:{index}"),
+            page_index,
+            block_type: BlockType::Figure,
+            source_text: text.to_owned(),
+            target_text: String::new(),
+            cached: false,
+        })
+    }).collect()
+}
+
+async fn translate_figures(
+    app: &AppHandle,
+    state: &AppState,
+    config: &AppConfig,
+    artifact: &mut BilingualDocumentArtifact,
+    figures: Vec<BilingualSegment>,
+    progress: &mut JobProgressEvent,
+) -> Result<()> {
+    let count = figures.len();
+    if count == 0 {
+        return Ok(());
+    }
+    let best_effort = artifact.meta.format == DocumentFormat::Pdf;
+    let concurrency = if artifact.provider == ProviderKind::LocalOpenai {
+        1
+    } else {
+        config.rate_limit.max_concurrency.clamp(1, 6)
+    };
+    let start_percent = progress.percent;
+    progress.stage = JobStage::Translating;
+    progress.total_segments = artifact.segments.len() + count;
+    progress.completed_segments = artifact.segments.len();
+    progress.cache_hits = artifact.cache_hits;
+    progress.message = format!("正在翻译 {count} 段图片文字…");
+    emit_progress(app, progress);
+
+    let mut translated_figures = {
+        let artifact = &*artifact;
+        let mut translations = stream::iter(figures).map(|mut segment| async move {
+            let request = TextTranslateRequest {
+                text: segment.source_text.clone(),
+                source_lang: artifact.source_lang.clone(),
+                target_lang: artifact.target_lang.clone(),
+                provider: Some(artifact.provider),
+                glossary: None,
+            };
+            (segment.target_text, segment.cached) =
+                translate_cached(state, config, artifact.provider, &artifact.model, &request).await?;
+            Ok::<_, AppError>(segment)
+        }).buffered(concurrency);
+        let mut translated = Vec::new();
+        let mut processed = 0;
+        while let Some(result) = translations.next().await {
+            processed += 1;
+            match result {
+                Ok(segment) => {
+                    progress.cache_hits += usize::from(segment.cached);
+                    progress.completed_segments += 1;
+                    translated.push(segment);
+                }
+                Err(error) if best_effort => {
+                    tracing::warn!(%error, "Skipping a PDF figure translation");
+                    progress.total_segments -= 1;
+                }
+                Err(error) => return Err(error),
+            }
+            progress.percent = start_percent + (99.0 - start_percent) * processed as f64 / count as f64;
+            progress.message = format!("已处理 {processed}/{count} 段图片文字");
+            emit_progress(app, progress);
+        }
+        translated
+    };
+    artifact.segments.append(&mut translated_figures);
+    artifact.segments.sort_by_key(|segment| segment.page_index);
+    artifact.total_segments = artifact.segments.len();
+    artifact.cache_hits = progress.cache_hits;
+    Ok(())
+}
+
+fn complete_segment(
+    app: &AppHandle,
+    progress: &mut JobProgressEvent,
+    segment: &mut BilingualSegment,
+    text: String,
+    cached: bool,
+) {
+    segment.target_text = text;
+    segment.cached = cached;
+    progress.cache_hits += usize::from(cached);
+    progress.completed_segments += 1;
+    progress.percent = 99.0 * progress.completed_segments as f64 / progress.total_segments as f64;
+    progress.message = format!(
+        "正在翻译文档，已完成 {}/{} 段",
+        progress.completed_segments, progress.total_segments,
+    );
+    emit_progress(app, progress);
+}
+
+fn emit_progress(app: &AppHandle, progress: &JobProgressEvent) {
+    let _ = app.emit("doc:progress", progress);
+}
+
+#[tauri::command]
+pub fn cancel_document_translation(state: State<'_, AppState>, job_id: String) -> Result<()> {
+    if let Some(token) = state.cancel_tokens.lock().map_err(|_| AppError::State)?.get(&job_id) {
+        token.cancel();
+    }
+    Ok(())
+}
+
+#[tauri::command]
+pub fn get_document_artifact(state: State<'_, AppState>, job_id: String) -> Result<BilingualDocumentArtifact> {
+    state.cache.load_artifact(&job_id)
+}
+
+#[tauri::command]
+pub async fn compose_preview(state: State<'_, AppState>, req: ComposeLayoutRequest) -> Result<ComposedOutput> {
+    let cache = Arc::clone(&state.cache);
+    let output_dir = state.app_data_dir.join("previews");
+    tokio::task::spawn_blocking(move || {
+        let artifact = cache.load_artifact(&req.job_id)?;
+        documents::compose_document(&artifact, req.layout_mode, req.order, &output_dir)
+    }).await?
+}
+
+#[tauri::command]
+pub async fn export_composed_document(
+    state: State<'_, AppState>,
+    req: ExportDocumentRequest,
+) -> Result<ExportResult> {
+    let output = compose_preview(state, ComposeLayoutRequest {
+        job_id: req.job_id,
+        layout_mode: req.layout_mode,
+        order: req.order,
+    }).await?;
+    tokio::task::spawn_blocking(move || {
+        let destination = Path::new(&req.destination_path);
+        let parent = destination.parent().filter(|path| !path.as_os_str().is_empty());
+        let mut temporary = tempfile::NamedTempFile::new_in(parent.unwrap_or(Path::new(".")))?;
+        let byte_size = std::io::copy(&mut fs::File::open(output.preview_path)?, temporary.as_file_mut())?;
+        temporary.persist(destination).map_err(|error| error.error)?;
+        Ok(ExportResult {
+            destination_path: req.destination_path,
+            byte_size,
+            format: output.format,
+        })
+    }).await?
+}
+
+#[tauri::command]
+pub fn get_cache_stats(state: State<'_, AppState>) -> Result<CacheStats> {
+    state.cache.get_stats()
+}
+
+#[tauri::command]
+pub fn clear_translation_cache(state: State<'_, AppState>) -> Result<()> {
+    state.cache.clear_cache()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn figure_segments_keep_original_page_indices_when_ocr_is_empty() {
+        let figures = figure_segments([
+            (2, "  ".into()), (4, " label ".into()), (4, "caption".into()), (7, "legend".into()),
+        ]);
+        assert_eq!(figures.iter().map(|figure| figure.page_index).collect::<Vec<_>>(), [4, 4, 7]);
+        assert!(figures.iter().all(|figure| figure.block_type == BlockType::Figure));
+        assert_ne!(figures[0].id, figures[1].id);
+        assert_eq!(figures[0].source_text, "label");
+    }
+}

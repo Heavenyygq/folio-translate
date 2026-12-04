@@ -1,0 +1,238 @@
+/* ==================== DEFAULT THEME: 80s/90s AMERICAN RETRO (美式复古) ==================== */
+:root,
+:root[data-site-theme="poster"] {
+  color-scheme: light;
+
+  /* 1980s Silicon Valley putty cream + subtle drafting graph-paper grid */
+  --bg: #ece5d5;
+  --bg-pattern:
+    linear-gradient(to right, rgba(18, 22, 31, 0.05) 1px, transparent 1px),
+    linear-gradient(to bottom, rgba(18, 22, 31, 0.05) 1px, transparent 1px);
+  --bg-pattern-size: 28px 28px;
+  --bg-hero-glow: linear-gradient(180deg, rgba(226, 68, 28, 0.07) 0%, rgba(236, 229, 213, 0) 60%);
+  --surface: #f8f5ec;
+  --surface-tint: #dfd7c4;
+  --surface-nav-scrolled: rgba(236, 229, 213, 0.94);
+
+  --ink: #12161f;
+  --ink-muted: #4a4d54;
+  --rule: rgba(18, 22, 31, 0.22);
+  --rule-strong: #12161f;
+
+  /* Polaroid / Kodak / VHS tri-color American 80s accents */
+  --accent: #e2441c;
+  --accent-hover: #c33511;
+  --accent-ink: #f8f5ec;
+  --accent-2: #1b4ed8;
+  --accent-3: #dfa019;
+  --accent-soft: rgba(226, 68, 28, 0.14);
+
+  --stage-bg: #12161f;
+  --stage-surface: #1d2330;
+  --stage-ink: #f5f1e6;
+  --stage-muted: #b1b5be;
+  --stage-rule: rgba(245, 241, 230, 0.2);
+
+  --border-w: 2px;
+  --shadow-block: 5px 5px 0 var(--ink);
+  --shadow-btn: 3px 3px 0 var(--ink);
+  --surface-blur: none;
+
+  /* Strict 2-font pairing: 80s/90s Bold Geometric Display + Editorial Book Serif */
+  --font-display: "Space Grotesk", "Noto Sans SC", system-ui, -apple-system, sans-serif;
+  --font-body: "Newsreader", "Noto Serif SC", Georgia, serif;
+
+  /* 3 body sizes below the hero */
+  --text-heading: clamp(2rem, 3.2vw, 2.75rem);
+  --text-body: 1rem;
+  --text-sm: 0.875rem;
+  --text-hero: clamp(2.85rem, 6.4vw, 5.4rem);
+
+  --container: 1240px;
+  --gutter: clamp(1.25rem, 4vw, 3.5rem);
+  --space-1: 4px;
+  --space-2: 8px;
+  --space-3: 12px;
+  --space-4: 16px;
+  --space-5: 24px;
+  --space-6: 40px;
+  --space-7: 64px;
+  --space-8: 100px;
+
+  --radius-sm: 2px;
+  --radius-md: 4px;
+  --radius-lg: 4px;
+  --radius-pill: 3px;
+
+  --ease-out: cubic-bezier(0.22, 1, 0.36, 1);
+  --dur-fast: 150ms;
+  --dur-med: 220ms;
+}
+
+/* ==================== THEME 2: LIQUID GLASS (液态玻璃) ==================== */
+:root[data-site-theme="liquid"] {
+  color-scheme: light;
+
+  --bg: #e4effd;
+  --bg-pattern: none;
+  --bg-pattern-size: auto;
+  --bg-hero-glow:
+    radial-gradient(circle at 14% 12%, rgba(92, 178, 255, 0.42) 0%, transparent 45%),
+    radial-gradient(circle at 86% 10%, rgba(110, 214, 206, 0.32) 0%, transparent 44%);
+  --surface: rgba(255, 255, 255, 0.78);
+  --surface-tint: rgba(255, 255, 255, 0.52);
+  --surface-nav-scrolled: rgba(228, 239, 253, 0.84);
+
+  --ink: #0f172a;
+  --ink-muted: #475569;
+  --rule: rgba(15, 23, 42, 0.12);
+  --rule-strong: rgba(15, 23, 42, 0.24);
+
+  --accent: #0071e3;
+  --accent-hover: #005bb8;
+  --accent-ink: #ffffff;
+  --accent-2: #0ea5a4;
+  --accent-soft: rgba(0, 113, 227, 0.12);
+
+  --stage-bg: #0c1729;
+  --stage-surface: #15243d;
+  --stage-ink: #f1f6fd;
+  --stage-muted: #9eb1cb;
+  --stage-rule: rgba(241, 246, 253, 0.16);
+
+  --border-w: 1px;
+  --shadow-block: 0 20px 44px rgba(15, 35, 75, 0.08);
+  --shadow-btn: 0 6px 16px rgba(0, 113, 227, 0.22);
+  --surface-blur: blur(18px);
+
+  --radius-sm: 8px;
+  --radius-md: 14px;
+  --radius-lg: 20px;
+  --radius-pill: 999px;
+}
+
+/* ==================== THEME 3: PARCHMENT (手工牛皮纸) ==================== */
+:root[data-site-theme="parchment"] {
+  color-scheme: light;
+
+  --bg: #e2cfa9;
+  --bg-pattern: repeating-linear-gradient(
+    0deg,
+    rgba(92, 64, 34, 0.045) 0px,
+    rgba(92, 64, 34, 0.045) 1px,
+    transparent 1px,
+    transparent 6px
+  );
+  --bg-pattern-size: auto;
+  --bg-hero-glow: radial-gradient(60% 45% at 50% 0%, rgba(250, 240, 218, 0.65) 0%, transparent 100%);
+  --surface: #f7eedb;
+  --surface-tint: #d8c298;
+  --surface-nav-scrolled: rgba(226, 207, 169, 0.94);
+
+  --ink: #241911;
+  --ink-muted: #5c4632;
+  --rule: rgba(71, 53, 38, 0.22);
+  --rule-strong: #6b5234;
+
+  --accent: #9e2b20;
+  --accent-hover: #7d1f16;
+  --accent-ink: #f7eedb;
+  --accent-2: #28563d;
+  --accent-soft: rgba(158, 43, 32, 0.14);
+
+  --stage-bg: #261b12;
+  --stage-surface: #34261a;
+  --stage-ink: #f7eedb;
+  --stage-muted: #c7b497;
+  --stage-rule: rgba(247, 238, 219, 0.18);
+
+  --border-w: 1px;
+  --shadow-block: 0 12px 28px rgba(36, 25, 17, 0.09);
+  --shadow-btn: 0 2px 0 #6b5234;
+  --surface-blur: none;
+
+  --radius-sm: 4px;
+  --radius-md: 8px;
+  --radius-lg: 10px;
+  --radius-pill: 6px;
+}
+
+/* ==================== THEME 4: DARK GLASS (暗夜玻璃) ==================== */
+:root[data-site-theme="dark"] {
+  color-scheme: dark;
+
+  --bg: #0e131f;
+  --bg-pattern: none;
+  --bg-pattern-size: auto;
+  --bg-hero-glow: radial-gradient(65% 45% at 50% 0%, rgba(94, 163, 255, 0.16) 0%, transparent 100%);
+  --surface: #171f31;
+  --surface-tint: #202b42;
+  --surface-nav-scrolled: rgba(14, 19, 31, 0.88);
+
+  --ink: #eef2f8;
+  --ink-muted: #9aa8be;
+  --rule: rgba(238, 242, 248, 0.12);
+  --rule-strong: rgba(238, 242, 248, 0.26);
+
+  --accent: #5ea3ff;
+  --accent-hover: #428cf2;
+  --accent-ink: #0b111c;
+  --accent-2: #34d399;
+  --accent-soft: rgba(94, 163, 255, 0.18);
+
+  --stage-bg: #080c14;
+  --stage-surface: #121927;
+  --stage-ink: #eef2f8;
+  --stage-muted: #9aa8be;
+  --stage-rule: rgba(238, 242, 248, 0.14);
+
+  --border-w: 1px;
+  --shadow-block: 0 20px 44px rgba(0, 0, 0, 0.38);
+  --shadow-btn: 0 6px 18px rgba(94, 163, 255, 0.24);
+  --surface-blur: blur(18px);
+
+  --radius-sm: 8px;
+  --radius-md: 14px;
+  --radius-lg: 18px;
+  --radius-pill: 999px;
+}
+
+/* ==================== THEME 5: RETRO HI-FI (复古随身听) ==================== */
+:root[data-site-theme="hifi"] {
+  color-scheme: light;
+
+  --bg: #ece6d8;
+  --bg-pattern: none;
+  --bg-pattern-size: auto;
+  --bg-hero-glow: linear-gradient(180deg, rgba(232, 78, 27, 0.08) 0%, rgba(236, 230, 216, 0) 60%);
+  --surface: #f6f2e8;
+  --surface-tint: #ded7c6;
+  --surface-nav-scrolled: rgba(236, 230, 216, 0.94);
+
+  --ink: #22211e;
+  --ink-muted: #59554c;
+  --rule: rgba(34, 33, 30, 0.18);
+  --rule-strong: #22211e;
+
+  --accent: #e84e1b;
+  --accent-hover: #c83e10;
+  --accent-ink: #f6f2e8;
+  --accent-2: #1e6b52;
+  --accent-soft: rgba(232, 78, 27, 0.14);
+
+  --stage-bg: #1e2a24;
+  --stage-surface: #283830;
+  --stage-ink: #ece6d8;
+  --stage-muted: #aebfb5;
+  --stage-rule: rgba(236, 230, 216, 0.18);
+
+  --border-w: 1.5px;
+  --shadow-block: 0 4px 0 rgba(34, 33, 30, 0.16);
+  --shadow-btn: 0 3px 0 #9f300b;
+  --surface-blur: none;
+
+  --radius-sm: 4px;
+  --radius-md: 8px;
+  --radius-lg: 10px;
+  --radius-pill: 6px;
+}
