@@ -73,6 +73,7 @@ jobs:
     runs-on: ubuntu-latest
     env:
       CARGO_TARGET_AARCH64_LINUX_ANDROID_RUSTFLAGS: -C link-arg=-Wl,-z,max-page-size=16384
+      CARGO_TARGET_X86_64_LINUX_ANDROID_RUSTFLAGS: -C link-arg=-Wl,-z,max-page-size=16384
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -85,7 +86,7 @@ jobs:
           java-version: '21'
       - uses: dtolnay/rust-toolchain@stable
         with:
-          targets: aarch64-linux-android
+          targets: aarch64-linux-android,x86_64-linux-android
       - uses: android-actions/setup-android@v3
         with:
           packages: 'platform-tools platforms;android-36 build-tools;36.0.0 ndk;27.3.13750724'
@@ -95,17 +96,36 @@ jobs:
       - run: npm ci
       - run: npm run tauri -- android init --ci --skip-targets-install --config src-tauri/tauri.mobile.conf.json
       - run: python3 scripts/configure-android.py
-      - run: npm run tauri -- android build --ci --target aarch64 --apk --config src-tauri/tauri.mobile.conf.json
-      - name: Check API target and APK alignment
+      - run: npm run tauri -- android build --ci --target aarch64 --target x86_64 --apk --config src-tauri/tauri.mobile.conf.json
+      - name: Sign APK (v2/v3) and verify 16KB page alignment
         run: |
           apk=$(find src-tauri/gen/android/app/build/outputs/apk -name '*.apk' -print -quit)
           test -n "$apk"
           "$ANDROID_HOME/build-tools/36.0.0/aapt" dump badging "$apk" | grep -Fx "targetSdkVersion:'36'"
-          "$ANDROID_HOME/build-tools/36.0.0/zipalign" -c -P 16 4 "$apk"
+          mkdir -p dist-apk
+          aligned="dist-apk/folio-translate-arm64-aligned.apk"
+          signed="dist-apk/folio-translate-arm64-signed.apk"
+          "$ANDROID_HOME/build-tools/36.0.0/zipalign" -P 16 -f -v 4 "$apk" "$aligned"
+          keytool -genkeypair -v \
+            -keystore "$RUNNER_TEMP/folio-release.jks" \
+            -alias folio \
+            -keyalg RSA -keysize 2048 -validity 10000 \
+            -storepass folio123456 -keypass folio123456 \
+            -dname "CN=Folio Translate, O=Folio, C=CN"
+          "$ANDROID_HOME/build-tools/36.0.0/apksigner" sign \
+            --ks "$RUNNER_TEMP/folio-release.jks" \
+            --ks-key-alias folio \
+            --ks-pass pass:folio123456 \
+            --key-pass pass:folio123456 \
+            --v2-signing-enabled true \
+            --v3-signing-enabled true \
+            --out "$signed" "$aligned"
+          "$ANDROID_HOME/build-tools/36.0.0/apksigner" verify --verbose "$signed"
+          "$ANDROID_HOME/build-tools/36.0.0/zipalign" -c -P 16 4 "$signed"
       - uses: actions/upload-artifact@v4
         with:
           name: folio-android-arm64-apk
-          path: src-tauri/gen/android/app/build/outputs/apk/**/*.apk
+          path: dist-apk/folio-translate-arm64-signed.apk
           if-no-files-found: error
 
   ios:
