@@ -374,6 +374,8 @@ export async function pickDocumentFile(): Promise<string | null> {
   }
   const selected = await open({
     multiple: false,
+    pickerMode: "document",
+    fileAccessMode: "scoped",
     filters: [
       {
         name: "支持的文档与图片 (PDF, Word, PPT, Markdown, PNG/JPG/WEBP)",
@@ -501,7 +503,7 @@ export async function exportComposedDocument(
   layoutMode: LayoutMode,
   order: BilingualOrder
 ): Promise<ExportResult | null> {
-  const ext = artifact.meta.format;
+  const ext = artifact.meta.format === "image" ? "md" : artifact.meta.format;
   const stem = artifact.meta.fileName.replace(/\.[^.]+$/, "");
   const suggestedName = `${stem}-${layoutMode}-${order}.${ext}`;
 
@@ -521,11 +523,21 @@ export async function exportComposedDocument(
     };
   }
 
-  const destinationPath = await save({
-    defaultPath: suggestedName,
-    filters: [{ name: ext.toUpperCase(), extensions: [ext] }],
-  });
-  if (!destinationPath) return null;
+  // The iOS save picker exports a placeholder before the destination is returned.
+  const isIos = /iPhone|iPad|iPod/i.test(navigator.userAgent)
+    || (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1);
+  let destinationPath: string | null = "";
+  if (!isIos) {
+    try {
+      destinationPath = await save({
+        defaultPath: suggestedName,
+        filters: [{ name: ext.toUpperCase(), extensions: [ext] }],
+      });
+    } catch {
+      destinationPath = "";
+    }
+  }
+  if (destinationPath === null) return null;
 
   const req: ExportDocumentRequest = {
     jobId: artifact.jobId,
@@ -538,7 +550,7 @@ export async function exportComposedDocument(
 
 export async function readBinaryFile(path: string): Promise<Uint8Array> {
   if (!isTauriRuntime()) {
-    throw new Error("Binary file reading is only available in Tauri desktop runtime");
+    throw new Error("Binary file reading requires the Tauri runtime");
   }
   return readFile(path);
 }

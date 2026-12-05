@@ -1,0 +1,136 @@
+name: Build all platforms
+
+on:
+  workflow_dispatch:
+  push:
+    tags:
+      - 'v*'
+      - 'release-*'
+
+permissions:
+  contents: read
+
+jobs:
+  windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: x86_64-pc-windows-msvc
+      - uses: ilammy/msvc-dev-cmd@v1
+        with:
+          arch: x64
+      - run: npm ci
+      - name: Build x64 NSIS installer
+        shell: pwsh
+        run: |
+          $bundleArgs = @()
+          if (-not (Test-Path src-tauri/resources/babeldoc/python.exe)) {
+            $config = Join-Path $env:RUNNER_TEMP windows-ci.json
+            '{"bundle":{"resources":[]}}' | Set-Content -Encoding utf8NoBOM $config
+            $bundleArgs = @('--config', $config)
+          }
+          npm run tauri -- build --target x86_64-pc-windows-msvc --bundles nsis @bundleArgs
+      - uses: actions/upload-artifact@v4
+        with:
+          name: folio-windows-x64-nsis
+          path: src-tauri/target/x86_64-pc-windows-msvc/release/bundle/nsis/*.exe
+          if-no-files-found: error
+
+  macos:
+    runs-on: macos-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: arm64
+            target: aarch64-apple-darwin
+          - arch: x64
+            target: x86_64-apple-darwin
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ matrix.target }}
+      - run: npm ci
+      - run: npm run tauri -- build --target ${{ matrix.target }} --bundles app,dmg
+      - uses: actions/upload-artifact@v4
+        with:
+          name: folio-macos-${{ matrix.arch }}-dmg
+          path: src-tauri/target/${{ matrix.target }}/release/bundle/dmg/*.dmg
+          if-no-files-found: error
+
+  android:
+    runs-on: ubuntu-latest
+    env:
+      CARGO_TARGET_AARCH64_LINUX_ANDROID_RUSTFLAGS: -C link-arg=-Wl,-z,max-page-size=16384
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-linux-android
+      - uses: android-actions/setup-android@v3
+        with:
+          packages: 'platform-tools platforms;android-36 build-tools;36.0.0 ndk;27.3.13750724'
+      - name: Select NDK r27d
+        run: |
+          echo "NDK_HOME=$ANDROID_HOME/ndk/27.3.13750724" >> "$GITHUB_ENV"
+      - run: npm ci
+      - run: npm run tauri -- android init --ci --skip-targets-install --config src-tauri/tauri.mobile.conf.json
+      - run: python3 scripts/configure-android.py
+      - run: npm run tauri -- android build --ci --target aarch64 --apk --config src-tauri/tauri.mobile.conf.json
+      - name: Check API target and APK alignment
+        run: |
+          apk=$(find src-tauri/gen/android/app/build/outputs/apk -name '*.apk' -print -quit)
+          test -n "$apk"
+          "$ANDROID_HOME/build-tools/36.0.0/aapt" dump badging "$apk" | grep -Fx "targetSdkVersion:'36'"
+          "$ANDROID_HOME/build-tools/36.0.0/zipalign" -c -P 16 4 "$apk"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: folio-android-arm64-apk
+          path: src-tauri/gen/android/app/build/outputs/apk/**/*.apk
+          if-no-files-found: error
+
+  ios:
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-apple-ios
+      - name: Set up Xcode project generator
+        run: command -v xcodegen || brew install xcodegen
+      - run: npm ci
+      - run: npm run tauri -- ios init --ci --skip-targets-install --config src-tauri/tauri.mobile.conf.json
+      - run: npm run tauri -- ios build --ci --target aarch64 --no-sign --archive-only --config src-tauri/tauri.mobile.conf.json
+      - name: Package Xcode archive
+        run: |
+          archive=$(find src-tauri/gen/apple -type d -name '*.xcarchive' -print -quit)
+          test -n "$archive"
+          tar -czf folio-ios-arm64.xcarchive.tar.gz -C "$(dirname "$archive")" "$(basename "$archive")"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: folio-ios-arm64-xcarchive
+          path: folio-ios-arm64.xcarchive.tar.gz
+          if-no-files-found: error

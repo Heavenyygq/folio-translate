@@ -111,6 +111,7 @@ export function App() {
   const [historyQuery, setHistoryQuery] = useState("");
   const [confirmClear, setConfirmClear] = useState(false);
   const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
+  const [mobileDrawerOpen, setMobileDrawerOpen] = useState(false);
   const [sidebarWidth, setSidebarWidth] = useState<number>(() => loadSidebarWidth());
   const [isResizingSidebar, setIsResizingSidebar] = useState(false);
   const [paletteOpen, setPaletteOpen] = useState(false);
@@ -375,6 +376,7 @@ export function App() {
     setTab("documents");
     setFocusedJobId(jobId);
     setActiveHistoryId(null);
+    setMobileDrawerOpen(false);
   }, []);
 
   const handleTextTranslated = useCallback(
@@ -413,6 +415,7 @@ export function App() {
   const handleSelectHistory = useCallback((entry: HistoryEntry) => {
     setActiveHistoryId(entry.id);
     setFocusedJobId(null);
+    setMobileDrawerOpen(false);
     if (entry.kind === "document") {
       setReopenDocRequest({ entry, seq: Date.now() });
       setTab("documents");
@@ -485,26 +488,38 @@ export function App() {
   const activeModelName = getActiveModelName(config);
 
   return (
-    <div className="relative flex h-screen w-screen flex-col overflow-hidden text-ink">
+    <div className="relative flex h-[100dvh] w-screen flex-col overflow-hidden text-ink">
       {/* Independent Frosted Background Layer (supports mesh presets & custom wallpaper blur) */}
       <div className="folio-bg-layer" aria-hidden="true" />
 
-      {/* Seamless Frameless Windows 11 Integrated Title Bar */}
+      {/* Seamless Frameless Windows 11 / macOS / Mobile Integrated Title Bar */}
       <TitleBar
         sidebarCollapsed={sidebarCollapsed}
         activeTabLabel={tab === "documents" ? "文档翻译" : "文本翻译"}
         onExpandSidebar={() => setSidebarCollapsed(false)}
+        onOpenMobileDrawer={() => setMobileDrawerOpen(true)}
         onOpenCommandPalette={() => setPaletteOpen(true)}
         onOpenOnboarding={() => setOnboardingOpen(true)}
       />
 
-      <div className="relative flex min-h-0 flex-1 overflow-hidden px-3 pb-3">
-        {/* ==================== ZERO-REFLOW SMOOTH COLLAPSIBLE & RESIZABLE SIDEBAR ==================== */}
+      {/* Mobile Slide-Over Backdrop */}
+      {mobileDrawerOpen && (
+        <div
+          className="fixed inset-0 z-30 bg-black/40 backdrop-blur-xs md:hidden"
+          onClick={() => setMobileDrawerOpen(false)}
+          aria-hidden="true"
+        />
+      )}
+
+      <div className="relative flex min-h-0 flex-1 overflow-hidden px-2 pb-2 md:px-3 md:pb-3">
+        {/* ==================== ZERO-REFLOW SMOOTH COLLAPSIBLE & RESIZABLE SIDEBAR (DRAWER ON MOBILE) ==================== */}
         <div
           style={{ width: sidebarCollapsed ? 0 : sidebarWidth }}
           className={cn(
             "relative h-full shrink-0 overflow-hidden will-change-[width]",
-            !isResizingSidebar && "transition-[width] duration-[280ms] ease-[cubic-bezier(0.22,1,0.36,1)]"
+            "max-md:fixed max-md:inset-y-2 max-md:left-2 max-md:z-40 max-md:!w-[286px] max-md:transition-transform max-md:duration-250",
+            mobileDrawerOpen ? "max-md:translate-x-0" : "max-md:-translate-x-[115%]",
+            !isResizingSidebar && "md:transition-[width] md:duration-[280ms] md:ease-[cubic-bezier(0.22,1,0.36,1)]"
           )}
         >
           <aside
@@ -978,7 +993,7 @@ export function App() {
           </aside>
         </div>
 
-        {/* Interactive Drag-Resize Gutter (double-click resets width) */}
+        {/* Interactive Drag-Resize Gutter (desktop only; double-click resets width) */}
         {!sidebarCollapsed && (
           <div
             role="separator"
@@ -994,7 +1009,7 @@ export function App() {
                 // ignore
               }
             }}
-            className="group flex w-3 shrink-0 cursor-col-resize items-center justify-center select-none"
+            className="group hidden w-3 shrink-0 cursor-col-resize items-center justify-center select-none md:flex"
           >
             <span
               className={cn(
@@ -1034,6 +1049,65 @@ export function App() {
         )}
       </main>
       </div>
+
+      {/* Native-Feel Mobile Bottom Navigation Bar (Android / iOS / narrow screens) */}
+      <nav
+        aria-label="移动端底部导航"
+        className="mica-surface safe-bottom grid shrink-0 grid-cols-4 border-t border-rule px-2 pt-1.5 pb-1.5 md:hidden"
+      >
+        <button
+          type="button"
+          onClick={() => {
+            setTab("documents");
+            setMobileDrawerOpen(false);
+          }}
+          className={cn(
+            "flex flex-col items-center justify-center gap-0.5 rounded-[var(--radius-control)] py-1 text-[11px] font-medium cursor-pointer",
+            tab === "documents" ? "text-lapis font-semibold" : "text-ink-muted"
+          )}
+        >
+          <FileText className="h-4 w-4" strokeWidth={1.9} />
+          <span>文档</span>
+        </button>
+        <button
+          type="button"
+          onClick={() => {
+            setTab("text");
+            setMobileDrawerOpen(false);
+          }}
+          className={cn(
+            "flex flex-col items-center justify-center gap-0.5 rounded-[var(--radius-control)] py-1 text-[11px] font-medium cursor-pointer",
+            tab === "text" ? "text-verdigris font-semibold" : "text-ink-muted"
+          )}
+        >
+          <Languages className="h-4 w-4" strokeWidth={1.9} />
+          <span>文本</span>
+        </button>
+        <button
+          type="button"
+          onClick={() => setMobileDrawerOpen(true)}
+          className="relative flex flex-col items-center justify-center gap-0.5 rounded-[var(--radius-control)] py-1 text-[11px] font-medium text-ink-muted cursor-pointer"
+        >
+          <Clock className="h-4 w-4" strokeWidth={1.9} />
+          <span>历史</span>
+          {runningJobsCount > 0 && (
+            <span className="absolute top-0.5 right-3.5 flex h-4 min-w-4 items-center justify-center rounded-full bg-lapis px-1 text-[9.5px] font-bold text-white">
+              {runningJobsCount}
+            </span>
+          )}
+        </button>
+        <button
+          type="button"
+          onClick={() => {
+            setMobileDrawerOpen(false);
+            setSettingsOpen(true);
+          }}
+          className="flex flex-col items-center justify-center gap-0.5 rounded-[var(--radius-control)] py-1 text-[11px] font-medium text-ink-muted cursor-pointer"
+        >
+          <Settings2 className="h-4 w-4" strokeWidth={1.9} />
+          <span>设置</span>
+        </button>
+      </nav>
 
       <CommandPalette
         open={paletteOpen}

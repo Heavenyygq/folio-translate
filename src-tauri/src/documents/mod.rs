@@ -1,8 +1,12 @@
 pub mod markdown;
 pub mod ooxml;
 pub mod pdf_composer;
+pub(crate) mod staging;
 
-use std::{fs, path::Path};
+use std::{
+    fs,
+    path::{Path, PathBuf},
+};
 
 use crate::{
     error::{AppError, Result},
@@ -113,6 +117,26 @@ pub fn compose_document(
     })
 }
 
+pub(crate) fn default_export_path(
+    app_data_dir: &Path,
+    file_name: &str,
+    format: DocumentFormat,
+    layout_mode: LayoutMode,
+    order: BilingualOrder,
+) -> PathBuf {
+    let stem = Path::new(file_name)
+        .file_stem()
+        .and_then(|value| value.to_str())
+        .unwrap_or_default();
+    app_data_dir.join("exports").join(format!(
+        "{}-{}-{}.{}",
+        staging::safe_stem(stem),
+        layout_mode.name(),
+        order.name(),
+        format.extension(),
+    ))
+}
+
 pub(super) fn new_segment(
     page_index: usize,
     block_index: usize,
@@ -130,18 +154,49 @@ pub(super) fn new_segment(
 }
 
 // Publish only complete files, including when two previews are composed concurrently.
-fn write_output(path: &Path, write: impl FnOnce(&mut fs::File) -> Result<()>) -> Result<()> {
+pub(crate) fn write_output<T>(
+    path: &Path,
+    write: impl FnOnce(&mut fs::File) -> Result<T>,
+) -> Result<T> {
     let parent = path.parent().filter(|dir| !dir.as_os_str().is_empty());
     let mut temporary = tempfile::NamedTempFile::new_in(parent.unwrap_or(Path::new(".")))?;
-    write(temporary.as_file_mut())?;
+    let result = write(temporary.as_file_mut())?;
     temporary.persist(path).map_err(|error| error.error)?;
-    Ok(())
+    Ok(result)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::models::ProviderKind;
+
+    #[test]
+    fn resolves_mobile_exports_using_the_source_stem_and_composed_extension() {
+        let app_data = Path::new("app-data");
+        let destination = default_export_path(
+            app_data,
+            "会议.notes.docx",
+            DocumentFormat::Docx,
+            LayoutMode::SideBySide,
+            BilingualOrder::TargetFirst,
+        );
+        assert_eq!(
+            destination,
+            app_data.join("exports").join("会议.notes-side_by_side-target_first.docx"),
+        );
+
+        let destination = default_export_path(
+            app_data,
+            "photo.png",
+            DocumentFormat::Image,
+            LayoutMode::TranslatedOnly,
+            BilingualOrder::SourceFirst,
+        );
+        assert_eq!(
+            destination,
+            app_data.join("exports").join("photo-translated_only-source_first.md"),
+        );
+    }
 
     #[test]
     fn image_inspection_and_markdown_composition() {

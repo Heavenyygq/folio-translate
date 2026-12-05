@@ -2,7 +2,27 @@ fn main() {
     if std::env::var("TARGET").as_deref() == Ok("x86_64-pc-windows-msvc") {
         embed_llama_runtime();
     }
+    if std::env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("macos") {
+        build_vision_ocr();
+    }
     tauri_build::build()
+}
+
+fn build_vision_ocr() {
+    use std::{env, path::PathBuf, process::Command};
+
+    let source = "src/engines/vision_ocr.swift";
+    println!("cargo:rerun-if-changed={source}");
+    let arch = env::var("CARGO_CFG_TARGET_ARCH").expect("Cargo sets the target architecture");
+    let arch = if arch == "aarch64" { "arm64" } else { arch.as_str() };
+    let target = format!("{arch}-apple-macosx13.0");
+    let helper = PathBuf::from(env::var_os("OUT_DIR").expect("Cargo sets OUT_DIR")).join("vision-ocr");
+    let status = Command::new("xcrun")
+        .args(["--sdk", "macosx", "swiftc", "-O", "-target", &target, source, "-o"])
+        .arg(&helper)
+        .status()
+        .expect("run the macOS Swift compiler");
+    assert!(status.success(), "compile the macOS Vision OCR helper");
 }
 
 fn embed_llama_runtime() {

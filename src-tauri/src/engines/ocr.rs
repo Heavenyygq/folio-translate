@@ -158,10 +158,44 @@ pub async fn ocr_images(
     Ok(blocks)
 }
 
-#[cfg(not(windows))]
-pub async fn ocr_images(_: &[PathBuf], _: &str, _: Option<&Path>) -> Result<Vec<String>> {
+#[cfg(target_os = "macos")]
+pub async fn ocr_images(
+    paths: &[PathBuf],
+    source_lang: &str,
+    _: Option<&Path>,
+) -> Result<Vec<String>> {
+    use std::os::unix::fs::PermissionsExt;
+
+    if paths.is_empty() {
+        return Ok(Vec::new());
+    }
+    // Compile with Xcode at build time so installed apps need no Swift developer tools.
+    const HELPER: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/vision-ocr"));
+    let directory = tempfile::tempdir()?;
+    let helper = directory.path().join("vision-ocr");
+    tokio::fs::write(&helper, HELPER).await?;
+    tokio::fs::set_permissions(&helper, std::fs::Permissions::from_mode(0o700)).await?;
+    let mut command = Command::new(helper);
+    command.arg(source_lang.trim()).args(paths).kill_on_drop(true);
+    let output = match timeout(OCR_TIMEOUT, command.output()).await {
+        Ok(Ok(output)) if output.status.success() => output,
+        _ => return Err(crate::error::AppError::Document(
+            "macOS Vision 暂时无法识别图片。请重试，或提取图片文字后使用文本翻译。".into(),
+        )),
+    };
+    match serde_json::from_slice::<Vec<String>>(&output.stdout) {
+        Ok(texts) if texts.len() == paths.len() => Ok(texts),
+        _ => Err(crate::error::AppError::Document("macOS Vision 未返回完整的识别结果。".into())),
+    }
+}
+
+#[cfg(not(any(windows, target_os = "macos")))]
+pub async fn ocr_images(paths: &[PathBuf], _: &str, _: Option<&Path>) -> Result<Vec<String>> {
+    if paths.is_empty() {
+        return Ok(Vec::new());
+    }
     Err(crate::error::AppError::Document(
-        "图片文字识别需要 Windows。".into(),
+        "当前平台暂不支持图片文字识别。请先提取图片中的文字，再使用文本翻译。".into(),
     ))
 }
 

@@ -1204,6 +1204,7 @@ dependencies = [
  "jsonwebtoken",
  "keyring",
  "lopdf",
+ "percent-encoding",
  "pulldown-cmark",
  "quick-xml 0.37.5",
  "rand 0.8.8",

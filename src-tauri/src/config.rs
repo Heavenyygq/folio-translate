@@ -1,5 +1,6 @@
 use std::{fs, io::Write, path::{Path, PathBuf}};
 
+#[cfg(not(any(target_os = "android", target_os = "ios")))]
 use keyring::Entry;
 use serde::{Deserialize, Serialize};
 use tempfile::NamedTempFile;
@@ -7,6 +8,7 @@ use uuid::Uuid;
 
 use crate::{error::{AppError, Result}, models::{AppConfig, OAuthSessionInfo}};
 
+#[cfg(not(any(target_os = "android", target_os = "ios")))]
 const SERVICE: &str = "app.foliotranslate.desktop";
 const OAUTH_SECRET: &str = "chatgpt-oauth";
 
@@ -37,21 +39,25 @@ impl ConfigStore {
             Err(err) => return Err(err.into()),
         };
 
+        #[cfg(any(target_os = "android", target_os = "ios"))]
+        let saved_secrets = mobile_secrets::read(&path)?;
+        #[cfg(any(target_os = "android", target_os = "ios"))]
+        let read_secret = |name: &str| saved_secrets.get(name).cloned();
         let credentials = &mut config.credentials;
-        let mut migrated = false;
+        let mut legacy_keys = Vec::new();
         for (name, key) in [
             ("openai-api-key", &mut credentials.openai_api_key),
             ("gemini-api-key", &mut credentials.gemini_api_key),
             ("local-api-key", &mut credentials.local_api_key),
             ("custom-api-key", &mut credentials.custom_api_key),
         ] {
-            if key.is_some() {
-                write_secret(name, key.as_deref());
-                migrated = true;
+            if let Some(value) = key {
+                legacy_keys.push((name, Some(value.as_str())));
             } else {
                 *key = read_secret(name);
             }
         }
+        let migrated = !legacy_keys.is_empty() && update_secrets(&path, legacy_keys)?;
         let tokens = config.chatgpt_oauth.connected.then(|| {
             read_secret(OAUTH_SECRET).and_then(|value| serde_json::from_str(&value).ok())
         }).flatten();
@@ -106,19 +112,17 @@ impl ConfigStore {
         ] {
             *value = value.take().map(|key| key.trim().to_owned()).filter(|key| !key.is_empty());
         }
-        self.write_config(&next)?;
         let old = &self.config.credentials;
         let new = &next.credentials;
-        for (name, old, new) in [
+        let changes = [
             ("openai-api-key", &old.openai_api_key, &new.openai_api_key),
             ("gemini-api-key", &old.gemini_api_key, &new.gemini_api_key),
             ("local-api-key", &old.local_api_key, &new.local_api_key),
             ("custom-api-key", &old.custom_api_key, &new.custom_api_key),
-        ] {
-            if old != new {
-                write_secret(name, new.as_deref());
-            }
-        }
+        ].into_iter().filter(|(_, old, new)| old != new)
+            .map(|(name, _, new)| (name, new.as_deref()));
+        self.write_config(&next)?;
+        update_secrets(&self.path, changes)?;
         self.config = next;
         Ok(self.config())
     }
@@ -128,7 +132,7 @@ impl ConfigStore {
         let mut config = self.config();
         config.chatgpt_oauth = session.clone();
         self.write_config(&config)?;
-        if !write_secret(OAUTH_SECRET, secret.as_deref()) && tokens.is_some() {
+        if !update_secrets(&self.path, [(OAUTH_SECRET, secret.as_deref())])? && tokens.is_some() {
             let message = session.status_message.get_or_insert_with(String::new);
             if !message.is_empty() {
                 message.push(' ');
@@ -159,8 +163,75 @@ pub(crate) fn write_atomic(path: &Path, bytes: &[u8]) -> Result<()> {
     Ok(())
 }
 
+#[cfg(not(any(target_os = "android", target_os = "ios")))]
+fn update_secrets<'a>(_: &Path, changes: impl IntoIterator<Item = (&'a str, Option<&'a str>)>) -> Result<bool> {
+    let mut saved = true;
+    for (name, value) in changes {
+        saved &= write_secret(name, value);
+    }
+    Ok(saved)
+}
+
+#[cfg(any(target_os = "android", target_os = "ios"))]
+use mobile_secrets::update as update_secrets;
+
+#[cfg(any(target_os = "android", target_os = "ios", all(test, unix)))]
+mod mobile_secrets {
+    use super::*;
+    use std::{collections::BTreeMap, os::unix::fs::PermissionsExt};
+
+    pub(super) fn read(config_path: &Path) -> Result<BTreeMap<String, String>> {
+        match fs::File::open(config_path.with_file_name("secrets.json")) {
+            Ok(file) => {
+                file.set_permissions(fs::Permissions::from_mode(0o600))?;
+                Ok(serde_json::from_reader(file)?)
+            }
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(BTreeMap::new()),
+            Err(error) => Err(error.into()),
+        }
+    }
+
+    pub(super) fn update<'a>(
+        config_path: &Path,
+        changes: impl IntoIterator<Item = (&'a str, Option<&'a str>)>,
+    ) -> Result<bool> {
+        let mut changes = changes.into_iter().peekable();
+        if changes.peek().is_none() {
+            return Ok(true);
+        }
+        let mut secrets = read(config_path)?;
+        for (name, value) in changes {
+            if let Some(value) = value {
+                secrets.insert(name.to_owned(), value.to_owned());
+            } else {
+                secrets.remove(name);
+            }
+        }
+        let path = config_path.with_file_name("secrets.json");
+        let mut file = NamedTempFile::new_in(path.parent().unwrap_or(Path::new(".")))?;
+        file.as_file().set_permissions(fs::Permissions::from_mode(0o600))?;
+        serde_json::to_writer(file.as_file_mut(), &secrets)?;
+        file.as_file().sync_all()?;
+        file.persist(path).map_err(|error| error.error)?;
+        Ok(true)
+    }
+
+    #[cfg(test)]
+    #[test]
+    fn updates_and_removes_secrets_with_private_permissions() {
+        let dir = tempfile::tempdir().unwrap();
+        let config = dir.path().join("config.json");
+        update(&config, [("key", Some("secret")), ("oauth", Some("tokens"))]).unwrap();
+        update(&config, [("key", None)]).unwrap();
+        assert_eq!(read(&config).unwrap(), BTreeMap::from([("oauth".into(), "tokens".into())]));
+        let mode = fs::metadata(dir.path().join("secrets.json")).unwrap().permissions().mode();
+        assert_eq!(mode & 0o777, 0o600);
+    }
+}
+
 // Windows limits the size of one credential. Commit a short manifest only
 // after writing every chunk of the new secret.
+#[cfg(not(any(target_os = "android", target_os = "ios")))]
 fn read_secret(name: &str) -> Option<String> {
     let manifest = Entry::new(SERVICE, name).ok()?.get_password().ok()?;
     let (generation, count) = parse_manifest(&manifest)?;
@@ -172,6 +243,7 @@ fn read_secret(name: &str) -> Option<String> {
     String::from_utf8(bytes).ok()
 }
 
+#[cfg(not(any(target_os = "android", target_os = "ios")))]
 fn parse_manifest(manifest: &str) -> Option<(&str, usize)> {
     let (generation, count) = manifest.split_once(':')?;
     Uuid::parse_str(generation).ok()?;
@@ -179,6 +251,7 @@ fn parse_manifest(manifest: &str) -> Option<(&str, usize)> {
     Some((generation, count))
 }
 
+#[cfg(not(any(target_os = "android", target_os = "ios")))]
 fn forget_parts(name: &str, generation: &str, count: usize) {
     for index in 0..count {
         if let Ok(entry) = Entry::new(SERVICE, &format!("{name}/{generation}/{index}")) {
@@ -187,6 +260,7 @@ fn forget_parts(name: &str, generation: &str, count: usize) {
     }
 }
 
+#[cfg(not(any(target_os = "android", target_os = "ios")))]
 fn write_secret(name: &str, value: Option<&str>) -> bool {
     let result = (|| -> keyring::Result<()> {
         let entry = Entry::new(SERVICE, name)?;

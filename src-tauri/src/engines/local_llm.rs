@@ -1,12 +1,15 @@
 use std::{
     fs,
-    io::{self, Write},
+    io,
     net::TcpListener,
     path::Path,
     process::{Child, Command, Stdio},
     sync::Mutex,
     time::{Duration, Instant},
 };
+
+#[cfg(not(target_os = "macos"))]
+use std::io::Write;
 
 use reqwest::Client;
 use serde::{Deserialize, Serialize};
@@ -17,17 +20,46 @@ use tokio::io::AsyncWriteExt;
 use crate::commands::AppState;
 
 const PREFERRED_PORT: u16 = 18434;
-const ENGINE_NAME: &str = "llama-server.exe";
+const ENGINE_NAME: &str = if cfg!(windows) { "llama-server.exe" } else { "llama-server" };
+const PLATFORM_NOTICE: Option<&str> = if cfg!(any(target_os = "android", target_os = "ios")) {
+    Some("移动设备暂不支持一键部署本地大模型。请在设置中选择云端 AI，或填写局域网内的本地大模型服务地址。")
+} else if cfg!(any(
+    all(windows, target_arch = "x86_64"),
+    all(target_os = "macos", any(target_arch = "aarch64", target_arch = "x86_64"))
+)) {
+    None
+} else {
+    Some("本地大模型一键部署目前支持 Windows x64 和 macOS（Apple Silicon 或 Intel）。")
+};
 const DOMESTIC: &str = "国内通道";
 const OVERSEAS: &str = "海外通道";
 const RELEASES_URL: &str = "https://api.github.com/repos/ggml-org/llama.cpp/releases?per_page=10";
-const FALLBACK_ENGINE_URL: &str = "https://github.com/ggml-org/llama.cpp/releases/download/b12948/llama-b12948-bin-win-cpu-x64.zip";
-const FALLBACK_ENGINE_SHA: &str =
-    "44f151f8bce9b3915fb7a0fa557f22c4498b7c1f307ab94e10910e25a9cddcd1";
+const FALLBACK_ENGINE: Download<'static> = if cfg!(all(target_os = "macos", target_arch = "aarch64")) {
+    Download {
+        url: "https://github.com/ggml-org/llama.cpp/releases/download/b12948/llama-b12948-bin-macos-arm64.tar.gz",
+        size: 17_061_840,
+        sha: "1fbcedce981db03dfc92d5cf8d5141950c33cc656402faf923dcbc59bb6375d3",
+    }
+} else if cfg!(target_os = "macos") {
+    Download {
+        url: "https://github.com/ggml-org/llama.cpp/releases/download/b12948/llama-b12948-bin-macos-x64.tar.gz",
+        size: 12_776_178,
+        sha: "331757dcbe1b8112a3aa566a54af9c507d205edb7622690ab2aa6b6e3dd0b00c",
+    }
+} else {
+    Download {
+        url: "https://github.com/ggml-org/llama.cpp/releases/download/b12948/llama-b12948-bin-win-cpu-x64.zip",
+        size: 25_587_144,
+        sha: "44f151f8bce9b3915fb7a0fa557f22c4498b7c1f307ab94e10910e25a9cddcd1",
+    }
+};
 
 #[cfg(all(target_os = "windows", target_arch = "x86_64", target_env = "msvc"))]
 const RUNTIME_DLLS: &[(&str, &[u8])] = include!(concat!(env!("OUT_DIR"), "/llama_runtime.rs"));
-#[cfg(not(all(target_os = "windows", target_arch = "x86_64", target_env = "msvc")))]
+#[cfg(not(any(
+    target_os = "macos",
+    all(target_os = "windows", target_arch = "x86_64", target_env = "msvc")
+)))]
 const RUNTIME_DLLS: &[(&str, &[u8])] = &[];
 
 #[derive(Clone, Copy, Deserialize, PartialEq, Serialize)]
@@ -175,7 +207,9 @@ impl LocalLlm {
             active_model_id,
             base_url: server.map(|server| format!("http://127.0.0.1:{}/v1", server.port)),
             model_file_bytes: cached.map(|preset| preset.download().1),
-            message: if running {
+            message: if let Some(notice) = PLATFORM_NOTICE {
+                notice
+            } else if running {
                 "本地大模型已部署并运行中"
             } else if installed {
                 "本地大模型已下载，服务未运行"
@@ -240,8 +274,8 @@ async fn deploy(
     root: &Path,
     preset: LocalLlmPresetId,
 ) -> Result<(), String> {
-    if !cfg!(all(target_os = "windows", target_arch = "x86_64")) {
-        return Err("本地大模型一键部署目前支持 Windows x64".into());
+    if let Some(notice) = PLATFORM_NOTICE {
+        return Err(notice.into());
     }
     let status = llm.status(root);
     if status.active_model_id == Some(preset) {
@@ -338,7 +372,15 @@ async fn find_engine(client: &Client) -> Option<Asset> {
         .into_iter()
         .flat_map(|release| release.assets)
         .find(|asset| {
-            asset.name.ends_with("-bin-win-cpu-x64.zip")
+            let name = asset.name.as_str();
+            let matches_platform = if cfg!(all(target_os = "macos", target_arch = "aarch64")) {
+                name.ends_with("-bin-macos-arm64.zip") || name.ends_with("-bin-macos-arm64.tar.gz")
+            } else if cfg!(target_os = "macos") {
+                name.ends_with("-bin-macos-x64.zip") || name.ends_with("-bin-macos-x64.tar.gz")
+            } else {
+                name.ends_with("-bin-win-cpu-x64.zip")
+            };
+            matches_platform
                 && asset.size > 0
                 && asset
                     .browser_download_url
@@ -350,6 +392,18 @@ async fn find_engine(client: &Client) -> Option<Asset> {
         })
 }
 
+#[cfg(target_os = "macos")]
+fn engine_installed(bin: &Path) -> bool {
+    use std::os::unix::fs::PermissionsExt;
+
+    ["libllama.dylib", "libggml.dylib"]
+        .into_iter()
+        .all(|file| bin.join(file).is_file())
+        && fs::metadata(bin.join(ENGINE_NAME))
+            .is_ok_and(|meta| meta.is_file() && meta.permissions().mode() & 0o100 != 0)
+}
+
+#[cfg(not(target_os = "macos"))]
 fn engine_installed(bin: &Path) -> bool {
     [ENGINE_NAME, "llama.dll", "ggml.dll"]
         .into_iter()
@@ -362,11 +416,7 @@ fn engine_installed(bin: &Path) -> bool {
 async fn install_engine(app: &AppHandle, client: &Client, root: &Path) -> Result<(), String> {
     progress(app, "engine", 0.0, 0, 0, "正在准备下载推理引擎");
     let latest = find_engine(client).await;
-    let fallback = Download {
-        url: FALLBACK_ENGINE_URL,
-        size: 25_587_144,
-        sha: FALLBACK_ENGINE_SHA,
-    };
+    let fallback = FALLBACK_ENGINE;
     let download = latest
         .as_ref()
         .and_then(|asset| {
@@ -377,19 +427,22 @@ async fn install_engine(app: &AppHandle, client: &Client, root: &Path) -> Result
             })
         })
         .unwrap_or(fallback);
-    let zip = match download.fetch_engine(app, client, root).await {
-        Err(_) if download.url != fallback.url => fallback.fetch_engine(app, client, root).await,
-        result => result,
-    }?;
+    let (archive, gzip) = match download.fetch_engine(app, client, root).await {
+        Err(_) if download.url != fallback.url => {
+            (fallback.fetch_engine(app, client, root).await?, fallback.url.ends_with(".tar.gz"))
+        }
+        result => (result?, download.url.ends_with(".tar.gz")),
+    };
     progress(app, "engine", 100.0, 0, 0, "正在解压推理引擎");
     let root = root.to_owned();
-    tokio::task::spawn_blocking(move || extract_engine(&zip, &root))
+    tokio::task::spawn_blocking(move || extract_engine(&archive, &root, gzip))
         .await
         .map_err(|_| "解压推理引擎时意外中断，请重试".to_owned())?
         .map_err(|_| "无法解压推理引擎，请检查磁盘空间和存储权限后重试".to_owned())
 }
 
-fn extract_engine(zip: &Path, root: &Path) -> io::Result<()> {
+#[cfg(not(target_os = "macos"))]
+fn extract_engine(zip: &Path, root: &Path, _gzip: bool) -> io::Result<()> {
     let mut archive = zip::ZipArchive::new(fs::File::open(zip)?)?;
     let staging = tempfile::tempdir_in(root)?;
     for index in 0..archive.len() {
@@ -425,6 +478,57 @@ fn extract_engine(zip: &Path, root: &Path) -> io::Result<()> {
         }
     }
     fs::rename(staging.path().join(ENGINE_NAME), bin.join(ENGINE_NAME))
+}
+
+#[cfg(target_os = "macos")]
+fn extract_engine(archive: &Path, root: &Path, gzip: bool) -> io::Result<()> {
+    use std::os::unix::fs::PermissionsExt;
+
+    let staging = tempfile::tempdir_in(root)?;
+    if gzip {
+        // The download has already passed the release asset's SHA-256 check.
+        let status = Command::new("/usr/bin/tar")
+            .arg("-xzf")
+            .arg(archive)
+            .arg("-C")
+            .arg(staging.path())
+            .status()?;
+        if !status.success() {
+            return Err(io::Error::new(io::ErrorKind::InvalidData, "Invalid llama.cpp tarball"));
+        }
+    } else {
+        zip::ZipArchive::new(fs::File::open(archive)?)?.extract(staging.path())?;
+    }
+    let mut source = staging.path().to_path_buf();
+    if !source.join(ENGINE_NAME).is_file() {
+        source = fs::read_dir(&source)?
+            .filter_map(|entry| entry.ok())
+            .map(|entry| entry.path())
+            .find(|path| path.join(ENGINE_NAME).is_file())
+            .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidData, "llama-server missing"))?;
+    }
+    let server = source.join(ENGINE_NAME);
+    let mut permissions = fs::metadata(&server)?.permissions();
+    permissions.set_mode(permissions.mode() | 0o111);
+    fs::set_permissions(&server, permissions)?;
+    if !engine_installed(&source) {
+        return Err(io::Error::new(io::ErrorKind::InvalidData, "llama-server or dylibs missing"));
+    }
+    let bin = root.join("bin");
+    if bin.exists() {
+        // Preserve the previous directory until validation of the new engine has succeeded.
+        let previous = tempfile::tempdir_in(root)?;
+        let backup = previous.path().join("bin");
+        fs::rename(&bin, &backup)?;
+        if let Err(error) = fs::rename(&source, &bin) {
+            if fs::rename(&backup, &bin).is_err() {
+                let _ = previous.keep();
+            }
+            return Err(error);
+        }
+        return Ok(());
+    }
+    fs::rename(source, bin)
 }
 
 #[derive(Clone, Copy)]

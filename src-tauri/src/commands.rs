@@ -11,6 +11,7 @@ use futures_util::{stream, StreamExt};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use tauri::{AppHandle, Emitter, Manager, State};
+use tauri_plugin_fs::OpenOptions;
 use tokio::sync::RwLock;
 use tokio_util::sync::CancellationToken;
 use uuid::Uuid;
@@ -225,8 +226,23 @@ async fn translate_uncached(
 }
 
 #[tauri::command]
-pub async fn inspect_document(file_path: String) -> Result<DocumentMeta> {
-    tokio::task::spawn_blocking(move || documents::inspect_document(Path::new(&file_path))).await?
+pub async fn inspect_document(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    file_path: String,
+) -> Result<DocumentMeta> {
+    inspect_document_path(app, state.app_data_dir.clone(), file_path).await
+}
+
+async fn inspect_document_path(
+    app: AppHandle,
+    app_data_dir: PathBuf,
+    file_path: String,
+) -> Result<DocumentMeta> {
+    tokio::task::spawn_blocking(move || {
+        documents::staging::inspect(&app, &app_data_dir, &file_path)
+    })
+    .await?
 }
 
 #[tauri::command]
@@ -235,7 +251,8 @@ pub async fn start_document_translation(
     state: State<'_, AppState>,
     req: DocumentTranslateRequest,
 ) -> Result<DocumentJobStarted> {
-    let meta = inspect_document(req.file_path.clone()).await?;
+    let meta = inspect_document_path(app.clone(), state.app_data_dir.clone(), req.file_path.clone())
+        .await?;
     let job_id = Uuid::new_v4().to_string();
     let cancellation = CancellationToken::new();
     state.cancel_tokens.lock().map_err(|_| AppError::State)?
@@ -646,22 +663,40 @@ pub async fn compose_preview(state: State<'_, AppState>, req: ComposeLayoutReque
 
 #[tauri::command]
 pub async fn export_composed_document(
+    app: AppHandle,
     state: State<'_, AppState>,
     req: ExportDocumentRequest,
 ) -> Result<ExportResult> {
-    let output = compose_preview(state, ComposeLayoutRequest {
-        job_id: req.job_id,
-        layout_mode: req.layout_mode,
-        order: req.order,
-    }).await?;
+    let cache = Arc::clone(&state.cache);
+    let app_data_dir = state.app_data_dir.clone();
     tokio::task::spawn_blocking(move || {
-        let destination = Path::new(&req.destination_path);
-        let parent = destination.parent().filter(|path| !path.as_os_str().is_empty());
-        let mut temporary = tempfile::NamedTempFile::new_in(parent.unwrap_or(Path::new(".")))?;
-        let byte_size = std::io::copy(&mut fs::File::open(output.preview_path)?, temporary.as_file_mut())?;
-        temporary.persist(destination).map_err(|error| error.error)?;
+        let artifact = cache.load_artifact(&req.job_id)?;
+        let output = documents::compose_document(
+            &artifact, req.layout_mode, req.order, &app_data_dir.join("previews"),
+        )?;
+        let destination_path = if req.destination_path.is_empty() {
+            let path = documents::default_export_path(
+                &app_data_dir, &artifact.meta.file_name, output.format, req.layout_mode, req.order,
+            );
+            fs::create_dir_all(app_data_dir.join("exports"))?;
+            path.to_string_lossy().into_owned()
+        } else {
+            req.destination_path
+        };
+        let mut source = fs::File::open(output.preview_path)?;
+        let byte_size = if let Some(url) = documents::staging::document_url(&destination_path)? {
+            let mut options = OpenOptions::new();
+            options.read(false).write(true).create(true).truncate(true);
+            documents::staging::with_url_file(&app, &url, options, |mut destination| {
+                Ok(std::io::copy(&mut source, &mut destination)?)
+            })?
+        } else {
+            documents::write_output(Path::new(&destination_path), |destination| {
+                Ok(std::io::copy(&mut source, destination)?)
+            })?
+        };
         Ok(ExportResult {
-            destination_path: req.destination_path,
+            destination_path,
             byte_size,
             format: output.format,
         })

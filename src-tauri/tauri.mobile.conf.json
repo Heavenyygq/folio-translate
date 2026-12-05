@@ -1,0 +1,17 @@
+{
+  "$schema": "https://schema.tauri.app/config/2",
+  "app": {
+    "windows": [
+      {
+        "title": "Folio Translate"
+      }
+    ]
+  },
+  "bundle": {
+    "targets": "all",
+    "resources": [],
+    "iOS": {
+      "minimumSystemVersion": "16.0"
+    }
+  }
+}
