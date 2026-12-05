@@ -26,7 +26,8 @@ use crate::{
         AppConfig, BilingualDocumentArtifact, BilingualSegment, BlockType, CacheStats, ComposeLayoutRequest, ComposedOutput,
         DocumentErrorEvent, DocumentFormat, DocumentJobStarted, DocumentMeta,
         DocumentTranslateRequest, EngineEnvironmentStatus, ExportDocumentRequest, ExportResult,
-        JobProgressEvent, JobStage, OAuthSessionInfo, ProviderCredentials, ProviderHealth,
+        ImageTranslateRequest, ImageTranslateResponse, JobProgressEvent, JobStage, OAuthSessionInfo,
+        ProviderCredentials, ProviderHealth,
         ProviderKind, RateLimitConfig, TextTranslateRequest, TextTranslateResponse,
     },
     oauth,
@@ -146,6 +147,18 @@ pub async fn translate_text(
         cached,
         elapsed_ms: started.elapsed().as_millis() as u64,
     })
+}
+
+#[tauri::command]
+pub async fn translate_image_bytes(
+    state: State<'_, AppState>,
+    req: ImageTranslateRequest,
+) -> Result<ImageTranslateResponse> {
+    let (config, tokens) = {
+        let store = state.config.read().await;
+        (store.config(), store.tokens())
+    };
+    state.provider_client.translate_image(&config, tokens.as_ref(), req).await
 }
 
 async fn translate_cached(
@@ -364,10 +377,12 @@ async fn translate_document(
     if artifact.meta.format == DocumentFormat::Image {
         progress.message = "正在识别图片中的文字…".into();
         emit_progress(app, progress);
+        let tokens = state.config.read().await.tokens();
         let texts = ocr::ocr_images(
             &[original_path],
             &artifact.source_lang,
             state.resource_dir.as_deref(),
+            (&state.provider_client, &config, tokens.as_ref(), provider),
         ).await?;
         let figures = figure_segments(texts.into_iter().map(|text| (0, text)));
         if figures.is_empty() {
@@ -525,7 +540,9 @@ async fn translate_pdf_figures(
     emit_progress(app, progress);
     let (page_indices, paths): (Vec<_>, Vec<_>) =
         images.into_iter().map(|image| (image.page_index, image.path)).unzip();
-    let Ok(texts) = ocr::ocr_images(&paths, &artifact.source_lang, resource_dir).await else {
+    let tokens = state.config.read().await.tokens();
+    let vision = (&*state.provider_client, config, tokens.as_ref(), artifact.provider);
+    let Ok(texts) = ocr::ocr_images(&paths, &artifact.source_lang, resource_dir, vision).await else {
         return;
     };
     let figures = figure_segments(page_indices.into_iter().zip(texts));

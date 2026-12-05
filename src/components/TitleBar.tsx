@@ -1,7 +1,9 @@
 import { useEffect, useState } from "react";
 import { getCurrentWindow } from "@tauri-apps/api/window";
-import { Copy, HelpCircle, Menu, Minus, PanelLeftOpen, Search, Square, X } from "lucide-react";
+import { Copy, HelpCircle, Minus, PanelLeftOpen, Search, Square, X } from "lucide-react";
 import { isTauriRuntime } from "@/lib/ipc";
+import type { ProviderKind } from "@/types/ipc";
+import { ProviderIcon } from "@/components/ui/ProviderIcon";
 import { cn } from "@/lib/utils";
 
 function detectHostChrome(): "macos" | "mobile" | "windows" {
@@ -23,15 +25,19 @@ function detectHostChrome(): "macos" | "mobile" | "windows" {
 export function TitleBar({
   sidebarCollapsed,
   activeTabLabel,
+  activeProvider,
+  activeProviderLabel,
   onExpandSidebar,
-  onOpenMobileDrawer,
+  onOpenSettings,
   onOpenCommandPalette,
   onOpenOnboarding,
 }: {
   sidebarCollapsed: boolean;
   activeTabLabel: string;
+  activeProvider?: ProviderKind;
+  activeProviderLabel?: string;
   onExpandSidebar: () => void;
-  onOpenMobileDrawer?: () => void;
+  onOpenSettings?: () => void;
   onOpenCommandPalette: () => void;
   onOpenOnboarding: () => void;
 }) {
@@ -80,18 +86,8 @@ export function TitleBar({
         hostChrome === "macos" && inTauri && "pl-[78px]"
       )}
     >
-      {/* Left: Mobile Drawer Button / Desktop Expand Sidebar + Breadcrumb */}
+      {/* Left: Desktop Expand Sidebar + Crisp Title */}
       <div data-tauri-drag-region className="flex items-center gap-2">
-        {onOpenMobileDrawer && (
-          <button
-            type="button"
-            onClick={onOpenMobileDrawer}
-            aria-label="打开历史与菜单"
-            className="mica-surface inline-flex h-8 w-8 items-center justify-center rounded-[var(--radius-control)] border text-ink md:hidden cursor-pointer"
-          >
-            <Menu className="h-4 w-4" strokeWidth={1.8} />
-          </button>
-        )}
         {sidebarCollapsed && (
           <button
             type="button"
@@ -103,14 +99,15 @@ export function TitleBar({
             <span>侧栏</span>
           </button>
         )}
-        <div data-tauri-drag-region className="folio-titlebar-title flex items-center gap-1.5 text-[12.5px]">
-          <span data-tauri-drag-region className="font-semibold text-ink/85">
-            Folio Translate
+        <div data-tauri-drag-region className="folio-titlebar-title flex items-center gap-1.5 text-[13px] md:text-[12.5px]">
+          <span data-tauri-drag-region className="font-bold text-ink md:font-semibold md:text-ink/85">
+            <span className="md:hidden">Folio</span>
+            <span className="hidden md:inline">Folio Translate</span>
           </span>
           <span data-tauri-drag-region className="text-ink-muted/50">
             /
           </span>
-          <span data-tauri-drag-region className="text-ink-muted">
+          <span data-tauri-drag-region className="font-medium text-ink-secondary md:font-normal md:text-ink-muted">
             {activeTabLabel}
           </span>
         </div>
@@ -132,13 +129,23 @@ export function TitleBar({
         </kbd>
       </button>
 
-      {/* Right: Guide Button + Integrated Glass Window Controls */}
-      <div data-tauri-drag-region className="flex items-center justify-end gap-1">
+      {/* Right: Mobile Active Provider Pill + Guide Button + Desktop Window Controls */}
+      <div data-tauri-drag-region className="flex items-center justify-end gap-1.5">
+        {activeProvider && activeProviderLabel && onOpenSettings && (
+          <button
+            type="button"
+            onClick={onOpenSettings}
+            className="mica-surface inline-flex h-7 max-w-[140px] items-center gap-1.5 rounded-full border px-2.5 text-[11.5px] font-semibold text-ink md:hidden cursor-pointer"
+          >
+            <ProviderIcon provider={activeProvider} className="h-3.5 w-3.5 shrink-0" />
+            <span className="truncate">{activeProviderLabel}</span>
+          </button>
+        )}
         <button
           type="button"
           onClick={onOpenOnboarding}
           title="查看功能介绍与使用引导"
-          className="folio-win-btn mr-1 inline-flex h-7 items-center gap-1 rounded-lg px-2 text-[11.5px] font-medium text-ink-secondary transition-[background-color,color,transform] duration-150 hover:bg-sheet/75 hover:text-ink active:scale-95 cursor-pointer"
+          className="folio-win-btn mr-0.5 inline-flex h-7 items-center gap-1 rounded-lg px-2 text-[11.5px] font-medium text-ink-secondary transition-[background-color,color,transform] duration-150 hover:bg-sheet/75 hover:text-ink active:scale-95 cursor-pointer md:mr-1"
         >
           <HelpCircle className="h-3.5 w-3.5" strokeWidth={1.8} />
           <span className="hidden sm:inline">引导</span>

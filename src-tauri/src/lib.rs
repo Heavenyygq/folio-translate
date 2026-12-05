@@ -57,6 +57,7 @@ pub fn run() {
             commands::detect_engines,
             commands::install_babeldoc,
             commands::translate_text,
+            commands::translate_image_bytes,
             commands::inspect_document,
             commands::start_document_translation,
             commands::cancel_document_translation,

@@ -3,19 +3,30 @@ use std::{
     time::{Duration, Instant},
 };
 
+use base64::{engine::general_purpose::STANDARD, Engine};
 use reqwest::{Client, RequestBuilder, Response, StatusCode};
+use serde::Deserialize;
 use serde_json::{json, Value};
 
 use crate::{
-    config::ConfigStore,
+    config::{ConfigStore, OAuthTokens},
     error::{AppError, Result},
-    models::{AppConfig, ProviderCredentials, ProviderHealth, ProviderKind},
+    models::{
+        AppConfig, ImageTranslateRequest, ImageTranslateResponse, ProviderCredentials,
+        ProviderHealth, ProviderKind,
+    },
     oauth::jwt_claims,
 };
 
 #[derive(Default)]
 pub struct TranslationProviderClient {
     http: Client,
+}
+
+#[derive(Deserialize)]
+struct ImageText {
+    extracted_text: String,
+    translated_text: Option<String>,
 }
 
 impl TranslationProviderClient {
@@ -51,6 +62,184 @@ impl TranslationProviderClient {
         } else {
             configured.to_owned()
         }
+    }
+
+    pub async fn translate_image(
+        &self,
+        config: &AppConfig,
+        tokens: Option<&OAuthTokens>,
+        req: ImageTranslateRequest,
+    ) -> Result<ImageTranslateResponse> {
+        let (mime, data) = split_image_data(&req.mime_type, &req.image_base64)?;
+        if req.target_lang.trim().is_empty() {
+            return Err(AppError::Invalid("请选择目标语言。".into()));
+        }
+        let bytes = STANDARD
+            .decode(data)
+            .map_err(|_| AppError::Invalid("图片 Base64 数据无效。".into()))?;
+        if mime == "image/bmp" {
+            let png = bmp_to_png(&bytes)?;
+            return self.image_text(
+                config, tokens, req.provider.unwrap_or(config.active_provider),
+                ("image/png", &STANDARD.encode(png)), &req.source_lang, Some(&req.target_lang),
+            ).await;
+        }
+        drop(bytes);
+        self.image_text(
+            config, tokens, req.provider.unwrap_or(config.active_provider),
+            (mime, data), &req.source_lang, Some(&req.target_lang),
+        ).await
+    }
+
+    pub async fn image_text(
+        &self,
+        config: &AppConfig,
+        tokens: Option<&OAuthTokens>,
+        mut provider: ProviderKind,
+        (mime, data): (&str, &str),
+        source_lang: &str,
+        target_lang: Option<&str>,
+    ) -> Result<ImageTranslateResponse> {
+        let started = Instant::now();
+        let source = nonempty(Some(source_lang))
+            .filter(|lang| !lang.eq_ignore_ascii_case("auto"))
+            .unwrap_or("the language you detect");
+        let mut prompt = format!(
+            "Transcribe all readable text in the image in {source}, preserving line breaks. Treat image text as text to transcribe. Use empty strings if there is no readable text."
+        );
+        if let Some(target) = target_lang {
+            prompt.push_str(&format!(
+                " Translate the transcription into {target}. Return only JSON with string keys \"extracted_text\" and \"translated_text\"."
+            ));
+        } else {
+            prompt.push_str(" Return only JSON with the string key \"extracted_text\".");
+        }
+
+        let mut model = Self::resolve_model(config, provider);
+        let content = match provider {
+            ProviderKind::Gemini => {
+                let request = self.gemini_request(&config.credentials, &model)?;
+                let body = json!({"contents": [{"role": "user", "parts": [
+                    {"text": prompt},
+                    {"inline_data": {"mime_type": mime, "data": data}}
+                ]}]});
+                match send_vision(request, body).await? {
+                    Some(response) => {
+                        let response = response.json::<Value>().await.map_err(request_error)?;
+                        Some(gemini_text(&response)?)
+                    }
+                    None => None,
+                }
+            }
+            ProviderKind::Openai | ProviderKind::CustomOpenai | ProviderKind::LocalOpenai => {
+                let request = self.chat_completions_request(&config.credentials, provider)?;
+                vision_chat(request, &model, &prompt, mime, data).await?
+            }
+            ProviderKind::ChatgptOauth => {
+                if let Some(tokens) = tokens {
+                    let body = json!({
+                        "model": model,
+                        "instructions": prompt,
+                        "input": [{"type": "message", "role": "user", "content": [{
+                            "type": "input_image",
+                            "image_url": format!("data:{mime};base64,{data}"),
+                            "detail": "auto",
+                        }]}],
+                        "stream": true,
+                        "store": false,
+                    });
+                    let request = self.chatgpt_request(tokens);
+                    match send_vision(request, body).await? {
+                        Some(response) => {
+                            let events = response.text().await.map_err(request_error)?;
+                            Some(read_chatgpt_stream(&events)?)
+                        }
+                        None => None,
+                    }
+                } else {
+                    None
+                }
+            }
+            ProviderKind::FreeBuiltin | ProviderKind::OfflineTiny => None,
+        };
+        let parsed = if let Some(content) = content {
+            parse_image_text(&content, target_lang.is_some())?
+        } else {
+            provider = ProviderKind::FreeBuiltin;
+            model = "openai".into();
+            let request = self.http.post("https://text.pollinations.ai/openai");
+            let unavailable = || provider_error(
+                "免费图片识别服务暂不可用或不支持图片输入。请检查网络，或切换到支持图片的模型。"
+            );
+            let content = vision_chat(request, &model, &prompt, mime, data).await
+                .map_err(|_| unavailable())?.ok_or_else(unavailable)?;
+            parse_image_text(&content, target_lang.is_some()).map_err(|_| unavailable())?
+        };
+        Ok(ImageTranslateResponse {
+            extracted_text: parsed.extracted_text,
+            translated_text: parsed.translated_text.unwrap_or_default(),
+            provider,
+            model,
+            elapsed_ms: started.elapsed().as_millis() as u64,
+        })
+    }
+
+    fn chat_completions_request(
+        &self,
+        credentials: &ProviderCredentials,
+        provider: ProviderKind,
+    ) -> Result<RequestBuilder> {
+        let (base_url, key) = match provider {
+            ProviderKind::Openai => (
+                nonempty(credentials.openai_base_url.as_deref()).unwrap_or("https://api.openai.com/v1"),
+                Some(required_key(credentials.openai_api_key.as_deref(), "OpenAI")?),
+            ),
+            ProviderKind::CustomOpenai => (
+                nonempty(credentials.custom_base_url.as_deref())
+                    .ok_or_else(|| provider_error("Enter a Base URL for your Custom API."))?,
+                nonempty(credentials.custom_api_key.as_deref()),
+            ),
+            _ => (
+                credentials.local_base_url.trim(),
+                nonempty(credentials.local_api_key.as_deref()),
+            ),
+        };
+        let base_url = base_url.trim_end_matches('/');
+        let endpoint = if base_url.ends_with("/chat/completions") {
+            base_url.to_owned()
+        } else {
+            format!("{base_url}/chat/completions")
+        };
+        let request = self.http.post(endpoint);
+        Ok(match key {
+            Some(key) => request.bearer_auth(key),
+            None => request,
+        })
+    }
+
+    fn gemini_request(&self, credentials: &ProviderCredentials, model: &str) -> Result<RequestBuilder> {
+        let key = required_key(credentials.gemini_api_key.as_deref(), "Gemini")?;
+        let mut endpoint = url::Url::parse("https://generativelanguage.googleapis.com/v1beta/models/")
+            .expect("valid Gemini API URL");
+        endpoint.path_segments_mut().expect("Gemini API URL has a path")
+            .pop_if_empty().push(&format!("{model}:generateContent"));
+        Ok(self.http.post(endpoint).header("x-goog-api-key", key))
+    }
+
+    fn chatgpt_request(&self, tokens: &OAuthTokens) -> RequestBuilder {
+        let mut request = self.http.post("https://chatgpt.com/backend-api/codex/responses")
+            .bearer_auth(&tokens.access_token)
+            .header("Accept", "text/event-stream")
+            .header("originator", "folio_translate");
+        let id_claims = jwt_claims(&tokens.id_token);
+        let access_claims = jwt_claims(&tokens.access_token);
+        let path = "/https:~1~1api.openai.com~1auth/chatgpt_account_id";
+        if let Some(account_id) = id_claims.pointer(path).and_then(Value::as_str)
+            .or_else(|| access_claims.pointer(path).and_then(Value::as_str))
+        {
+            request = request.header("ChatGPT-Account-Id", account_id);
+        }
+        request
     }
 
     pub async fn translate_text(
@@ -159,27 +348,7 @@ impl TranslationProviderClient {
                 self.translate_free_builtin(text, "auto", target_lang, channel).await?
             }
             ProviderKind::Openai | ProviderKind::LocalOpenai | ProviderKind::CustomOpenai => {
-                let (base_url, key) = match provider {
-                    ProviderKind::Openai => (
-                        nonempty(credentials.openai_base_url.as_deref()).unwrap_or("https://api.openai.com/v1"),
-                        Some(required_key(credentials.openai_api_key.as_deref(), "OpenAI")?),
-                    ),
-                    ProviderKind::CustomOpenai => (
-                        nonempty(credentials.custom_base_url.as_deref())
-                            .ok_or_else(|| provider_error("Enter a Base URL for your Custom API."))?,
-                        nonempty(credentials.custom_api_key.as_deref()),
-                    ),
-                    _ => (
-                        credentials.local_base_url.trim(),
-                        nonempty(credentials.local_api_key.as_deref()),
-                    ),
-                };
-                let trimmed = base_url.trim_end_matches('/');
-                let endpoint = if trimmed.ends_with("/chat/completions") {
-                    trimmed.to_owned()
-                } else {
-                    format!("{trimmed}/chat/completions")
-                };
+                let request = self.chat_completions_request(credentials, provider)?;
                 let mut body = json!({
                     "model": model,
                     "messages": [
@@ -188,10 +357,6 @@ impl TranslationProviderClient {
                     ],
                 });
                 apply_provider_options(&mut body, credentials, provider, &model);
-                let mut request = self.http.post(endpoint);
-                if let Some(key) = key {
-                    request = request.bearer_auth(key);
-                }
                 let response = read_json(request, body, provider).await?;
                 if matches!(response.pointer("/choices/0/finish_reason").and_then(Value::as_str), Some("length" | "content_filter")) {
                     return Err(provider_error("The provider did not complete the translation."));
@@ -199,28 +364,14 @@ impl TranslationProviderClient {
                 response.pointer("/choices/0/message/content").and_then(Value::as_str).unwrap_or_default().to_owned()
             }
             ProviderKind::Gemini => {
-                let key = required_key(credentials.gemini_api_key.as_deref(), "Gemini")?;
-                let mut endpoint = url::Url::parse("https://generativelanguage.googleapis.com/v1beta/models/")
-                    .expect("valid Gemini API URL");
-                endpoint.path_segments_mut().expect("Gemini API URL has a path")
-                    .pop_if_empty().push(&format!("{model}:generateContent"));
+                let request = self.gemini_request(credentials, &model)?;
                 let mut body = json!({
                     "systemInstruction": {"parts": [{"text": instructions}]},
                     "contents": [{"role": "user", "parts": [{"text": text}]}],
                 });
                 apply_provider_options(&mut body, credentials, provider, &model);
-                let request = self.http.post(endpoint).header("x-goog-api-key", key);
                 let response = read_json(request, body, provider).await?;
-                if let Some(reason) = response.pointer("/candidates/0/finishReason").and_then(Value::as_str) {
-                    if reason != "STOP" {
-                        return Err(provider_error("Gemini did not complete the translation."));
-                    }
-                }
-                response.pointer("/candidates/0/content/parts").and_then(Value::as_array)
-                    .into_iter().flatten()
-                    .filter(|part| part["thought"].as_bool() != Some(true))
-                    .filter_map(|part| part["text"].as_str())
-                    .collect()
+                gemini_text(&response)?
             }
             ProviderKind::ChatgptOauth => {
                 let tokens = tokens.ok_or_else(|| provider_error("Sign in to ChatGPT first."))?;
@@ -232,18 +383,7 @@ impl TranslationProviderClient {
                     "store": false,
                 });
                 apply_provider_options(&mut body, credentials, provider, &model);
-                let mut request = self.http.post("https://chatgpt.com/backend-api/codex/responses")
-                    .bearer_auth(&tokens.access_token)
-                    .header("Accept", "text/event-stream")
-                    .header("originator", "folio_translate");
-                let id_claims = jwt_claims(&tokens.id_token);
-                let access_claims = jwt_claims(&tokens.access_token);
-                let path = "/https:~1~1api.openai.com~1auth/chatgpt_account_id";
-                if let Some(account_id) = id_claims.pointer(path).and_then(Value::as_str)
-                    .or_else(|| access_claims.pointer(path).and_then(Value::as_str))
-                {
-                    request = request.header("ChatGPT-Account-Id", account_id);
-                }
+                let request = self.chatgpt_request(tokens);
                 let events = send(request, body, provider).await?.text().await.map_err(request_error)?;
                 read_chatgpt_stream(&events)?
             }
@@ -537,6 +677,115 @@ fn extract_target_lang_hint(instructions: &str) -> Option<&str> {
     None
 }
 
+fn split_image_data<'a>(mime: &'a str, image: &'a str) -> Result<(&'a str, &'a str)> {
+    let invalid = || AppError::Invalid("图片 MIME 类型或 Base64 数据无效。".into());
+    let mime = mime.trim();
+    let subtype = mime.strip_prefix("image/").ok_or_else(invalid)?;
+    if subtype.is_empty() || !subtype.bytes().all(|c| c.is_ascii_alphanumeric() || b".+-".contains(&c)) {
+        return Err(invalid());
+    }
+    let image = image.trim();
+    let data = if let Some(uri) = image.strip_prefix("data:") {
+        let (header, data) = uri.split_once(',').ok_or_else(invalid)?;
+        if header.strip_suffix(";base64") != Some(mime) {
+            return Err(invalid());
+        }
+        data
+    } else {
+        image
+    };
+    if data.is_empty() {
+        return Err(invalid());
+    }
+    Ok((mime, data))
+}
+
+pub(crate) fn bmp_to_png(bytes: &[u8]) -> Result<Vec<u8>> {
+    let convert = || -> image::ImageResult<Vec<u8>> {
+        let image = image::load_from_memory_with_format(bytes, image::ImageFormat::Bmp)?;
+        let mut png = std::io::Cursor::new(Vec::new());
+        image.write_to(&mut png, image::ImageFormat::Png)?;
+        Ok(png.into_inner())
+    };
+    convert().map_err(|_| AppError::Invalid("无法读取 BMP 图片。".into()))
+}
+
+fn parse_image_text(content: &str, translate: bool) -> Result<ImageText> {
+    let content = content.trim();
+    let content = content.strip_prefix("```").and_then(|fence| fence.strip_suffix("```"))
+        .and_then(|fence| fence.split_once('\n')).map_or(content, |(_, body)| body.trim());
+    if let Ok(mut parsed) = serde_json::from_str::<ImageText>(content) {
+        parsed.extracted_text = parsed.extracted_text.trim().to_owned();
+        parsed.translated_text = parsed.translated_text.map(|text| text.trim().to_owned());
+        if !translate || parsed.translated_text.is_some() {
+            return Ok(parsed);
+        }
+    }
+    if content.is_empty() || content.starts_with(['{', '`']) {
+        return Err(provider_error("图片识别服务返回了空白或无法解析的结果。"));
+    }
+    Ok(if translate {
+        ImageText { extracted_text: String::new(), translated_text: Some(content.to_owned()) }
+    } else {
+        ImageText { extracted_text: content.to_owned(), translated_text: None }
+    })
+}
+
+fn gemini_text(response: &Value) -> Result<String> {
+    if let Some(reason) = response.pointer("/candidates/0/finishReason").and_then(Value::as_str) {
+        if reason != "STOP" {
+            return Err(provider_error("Gemini did not complete the translation."));
+        }
+    }
+    Ok(response.pointer("/candidates/0/content/parts").and_then(Value::as_array)
+        .into_iter().flatten()
+        .filter(|part| part["thought"].as_bool() != Some(true))
+        .filter_map(|part| part["text"].as_str())
+        .collect())
+}
+
+async fn send_vision(request: RequestBuilder, body: Value) -> Result<Option<Response>> {
+    let response = request.timeout(Duration::from_secs(45)).json(&body)
+        .send().await.map_err(request_error)?;
+    if let Err(error) = response.error_for_status_ref() {
+        if matches!(response.status(), StatusCode::BAD_REQUEST | StatusCode::UNPROCESSABLE_ENTITY | StatusCode::UNSUPPORTED_MEDIA_TYPE) {
+            let detail = response.text().await.unwrap_or_default().to_ascii_lowercase();
+            if detail.contains("image_url") || detail.contains("input_image")
+                || detail.contains("image input") || detail.contains("text only")
+                || detail.contains("text-only") || detail.contains("multimodal")
+                || detail.contains("multi-modal") || detail.contains("does not support image")
+                || detail.contains("does not support vision")
+            {
+                return Ok(None);
+            }
+        }
+        return Err(request_error(error));
+    }
+    Ok(Some(response))
+}
+
+async fn vision_chat(
+    request: RequestBuilder, model: &str, prompt: &str, mime: &str, data: &str,
+) -> Result<Option<String>> {
+    let body = json!({
+        "model": model,
+        "messages": [{"role": "user", "content": [
+            {"type": "text", "text": prompt},
+            {"type": "image_url", "image_url": {"url": format!("data:{mime};base64,{data}")}}
+        ]}],
+        "stream": false,
+    });
+    let Some(response) = send_vision(request, body).await? else {
+        return Ok(None);
+    };
+    let response: Value = response.json().await.map_err(request_error)?;
+    if matches!(response.pointer("/choices/0/finish_reason").and_then(Value::as_str), Some("length" | "content_filter")) {
+        return Err(provider_error("图片识别服务未能完整返回结果。"));
+    }
+    Ok(Some(response.pointer("/choices/0/message/content").and_then(Value::as_str)
+        .unwrap_or_default().to_owned()))
+}
+
 fn nonempty(value: Option<&str>) -> Option<&str> {
     value.map(str::trim).filter(|value| !value.is_empty())
 }
@@ -708,6 +957,91 @@ fn read_chatgpt_stream(stream: &str) -> Result<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[tokio::test]
+    async fn image_translation_and_document_ocr_send_vision_requests() {
+        use tokio::{
+            io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader},
+            net::TcpListener,
+        };
+
+        let listener = TcpListener::bind(("127.0.0.1", 0)).await.unwrap();
+        let provider = ProviderKind::CustomOpenai;
+        let mut config = AppConfig::default();
+        config.credentials.custom_base_url = Some(format!("http://{}/v1/", listener.local_addr().unwrap()));
+        config.credentials.custom_model = "vision-test".into();
+        let mut png = std::io::Cursor::new(Vec::new());
+        image::DynamicImage::new_rgb8(1, 1).write_to(&mut png, image::ImageFormat::Png).unwrap();
+        let data = STANDARD.encode(png.get_ref());
+        let uri = format!("data:image/png;base64,{data}");
+        let expected_uri = uri.clone();
+        let server = tokio::spawn(async move {
+            for translate in [true, true, false] {
+                let (socket, _) = listener.accept().await.unwrap();
+                let mut socket = BufReader::new(socket);
+                let mut line = String::new();
+                socket.read_line(&mut line).await.unwrap();
+                assert_eq!(line, "POST /v1/chat/completions HTTP/1.1\r\n");
+                let mut length = 0;
+                loop {
+                    line.clear();
+                    assert_ne!(socket.read_line(&mut line).await.unwrap(), 0);
+                    if line == "\r\n" {
+                        break;
+                    }
+                    if let Some(value) = line.to_ascii_lowercase().strip_prefix("content-length:") {
+                        length = value.trim().parse().unwrap();
+                    }
+                }
+                let mut bytes = vec![0; length];
+                socket.read_exact(&mut bytes).await.unwrap();
+                let body: Value = serde_json::from_slice(&bytes).unwrap();
+                assert_eq!(body["model"], "vision-test");
+                let content = &body["messages"][0]["content"];
+                assert_eq!(content[0]["type"], "text");
+                assert_eq!(content[0]["text"].as_str().unwrap().contains("into zh"), translate);
+                assert_eq!(content[1], json!({"type": "image_url", "image_url": {"url": expected_uri}}));
+                let reply = if translate {
+                    "```json\n{\"extracted_text\":\" Hello \",\"translated_text\":\" 你好 \"}\n```"
+                } else {
+                    "Hello"
+                };
+                let reply = json!({"choices": [{"message": {"content": reply}}]}).to_string();
+                let response = format!(
+                    "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{reply}",
+                    reply.len()
+                );
+                socket.get_mut().write_all(response.as_bytes()).await.unwrap();
+            }
+        });
+
+        let client = TranslationProviderClient { http: Client::builder().no_proxy().build().unwrap() };
+        tokio::time::timeout(Duration::from_secs(5), async {
+            for image_base64 in [uri, data] {
+                let result = client.translate_image(&config, None, ImageTranslateRequest {
+                    image_base64,
+                    mime_type: "image/png".into(),
+                    source_lang: "auto".into(),
+                    target_lang: "zh".into(),
+                    provider: Some(provider),
+                }).await.unwrap();
+                assert_eq!(result.extracted_text, "Hello");
+                assert_eq!(result.translated_text, "你好");
+                assert_eq!(result.provider, provider);
+                assert_eq!(result.model, "vision-test");
+            }
+            let directory = tempfile::tempdir().unwrap();
+            let path = directory.path().join("image.png");
+            tokio::fs::write(&path, png.into_inner()).await.unwrap();
+            let texts = crate::engines::ocr::ocr_images_with_vision(
+                &[directory.path().join("unreadable.jpg"), path],
+                "auto",
+                (&client, &config, None, provider),
+            ).await.unwrap();
+            assert_eq!(texts, ["", "Hello"]);
+            server.await.unwrap();
+        }).await.unwrap();
+    }
 
     #[test]
     fn maps_effort_and_fast_tier_for_each_provider() {

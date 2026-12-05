@@ -273,6 +273,26 @@ pub struct TextTranslateResponse {
     pub elapsed_ms: u64,
 }
 
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ImageTranslateRequest {
+    pub image_base64: String,
+    pub mime_type: String,
+    pub source_lang: String,
+    pub target_lang: String,
+    pub provider: Option<ProviderKind>,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ImageTranslateResponse {
+    pub extracted_text: String,
+    pub translated_text: String,
+    pub provider: ProviderKind,
+    pub model: String,
+    pub elapsed_ms: u64,
+}
+
 #[derive(Clone, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct DocumentMeta {

@@ -99,6 +99,22 @@ export interface TextTranslateResponse {
   elapsedMs: number;
 }
 
+export interface ImageTranslateRequest {
+  imageBase64: string;
+  mimeType: string;
+  sourceLang: string;
+  targetLang: string;
+  provider?: ProviderKind;
+}
+
+export interface ImageTranslateResponse {
+  extractedText: string;
+  translatedText: string;
+  provider: ProviderKind;
+  model: string;
+  elapsedMs: number;
+}
+
 export interface DocumentMeta {
   filePath: string;
   fileName: string;

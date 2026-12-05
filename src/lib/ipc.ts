@@ -15,6 +15,8 @@ import type {
   EngineEnvironmentStatus,
   ExportDocumentRequest,
   ExportResult,
+  ImageTranslateRequest,
+  ImageTranslateResponse,
   JobProgressEvent,
   LayoutMode,
   LocalLlmPresetId,
@@ -29,6 +31,15 @@ import type {
 
 export function isTauriRuntime(): boolean {
   return typeof window !== "undefined" && "__TAURI_INTERNALS__" in window;
+}
+
+export function isMobileRuntime(): boolean {
+  if (typeof navigator === "undefined") return false;
+  const ua = navigator.userAgent || "";
+  return (
+    /Android|iPhone|iPad|iPod/i.test(ua) ||
+    (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1)
+  );
 }
 
 // ---------- Demo fallback state (used only when previewing outside Tauri webview) ----------
@@ -368,6 +379,23 @@ export async function translateText(req: TextTranslateRequest): Promise<TextTran
   return invoke<TextTranslateResponse>("translate_text", { req });
 }
 
+export async function translateImageBytes(
+  req: ImageTranslateRequest
+): Promise<ImageTranslateResponse> {
+  if (!isTauriRuntime()) {
+    const start = performance.now();
+    await new Promise((r) => setTimeout(r, 420));
+    return {
+      extractedText: "Folio Translate Mobile Vision Demo\nTap camera or album to translate any sign, menu, or screenshot.",
+      translatedText: "Folio Translate 移动端识图演示\n点击拍照或相册即可直接识别并翻译路牌、菜单或屏幕截图中的文字。",
+      provider: req.provider ?? demoConfig.activeProvider,
+      model: demoConfig.credentials.chatgptModel,
+      elapsedMs: Math.round(performance.now() - start),
+    };
+  }
+  return invoke<ImageTranslateResponse>("translate_image_bytes", { req });
+}
+
 export async function pickDocumentFile(): Promise<string | null> {
   if (!isTauriRuntime()) {
     return "demo://Folio-Architecture-Paper.md";
@@ -380,6 +408,24 @@ export async function pickDocumentFile(): Promise<string | null> {
       {
         name: "支持的文档与图片 (PDF, Word, PPT, Markdown, PNG/JPG/WEBP)",
         extensions: ["pdf", "docx", "pptx", "md", "markdown", "png", "jpg", "jpeg", "webp", "bmp"],
+      },
+    ],
+  });
+  return typeof selected === "string" ? selected : null;
+}
+
+export async function pickImageFile(): Promise<string | null> {
+  if (!isTauriRuntime()) {
+    return "demo://Folio-Architecture-Paper.md";
+  }
+  const selected = await open({
+    multiple: false,
+    pickerMode: "image",
+    fileAccessMode: "scoped",
+    filters: [
+      {
+        name: "图片 (PNG, JPG, WEBP, BMP)",
+        extensions: ["png", "jpg", "jpeg", "webp", "bmp"],
       },
     ],
   });

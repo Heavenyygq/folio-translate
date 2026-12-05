@@ -193,7 +193,7 @@ export function BilingualSpreadView({
                       return (
                         <div
                           key={bIdx}
-                          className={`folio-prose relative px-8 py-6 ${
+                          className={`folio-prose relative px-4 py-4 md:px-8 md:py-6 ${
                             bIdx === 0 ? "md:border-r md:border-rule" : ""
                           } ${
                             block.isTarget
@@ -208,7 +208,7 @@ export function BilingualSpreadView({
                                 void handleCopyText(copyKey, block.raw, "已复制该段译文")
                               }
                               title="复制该段译文"
-                              className="absolute right-3 top-3 inline-flex items-center gap-1 rounded-full border border-lapis-rule/80 bg-sheet/95 px-2 py-0.5 text-[11.5px] font-medium text-lapis opacity-0 shadow-xs transition-opacity duration-150 group-hover:opacity-100 focus-visible:opacity-100 hover:bg-sheet cursor-pointer"
+                              className="absolute right-2.5 top-2.5 inline-flex items-center gap-1 rounded-full border border-lapis-rule/80 bg-sheet/95 px-2 py-0.5 text-[11.5px] font-medium text-lapis opacity-100 shadow-xs transition-opacity duration-150 md:right-3 md:top-3 md:opacity-0 md:group-hover:opacity-100 focus-visible:opacity-100 hover:bg-sheet cursor-pointer"
                             >
                               {copiedId === copyKey ? (
                                 <Check className="h-3 w-3 text-verdigris" strokeWidth={2.2} />
@@ -241,16 +241,16 @@ export function BilingualSpreadView({
             key={pageIdx}
             className="mica-sheet overflow-hidden rounded-[var(--radius-card)] border border-rule"
           >
-            <header className="flex items-baseline justify-between border-b border-rule bg-linen/65 px-9 py-3 text-[13px]">
+            <header className="flex items-baseline justify-between border-b border-rule bg-linen/65 px-4 py-2.5 text-[12.5px] md:px-9 md:py-3 md:text-[13px]">
               <span className="font-medium text-ink">
                 上下逐段对照 · {order === "source_first" ? "原文在上，译文在下" : "译文在上，原文在下"}
               </span>
-              <span className="text-[13px] font-medium text-ink-muted tabular-nums">
+              <span className="shrink-0 text-[12px] font-medium text-ink-muted tabular-nums md:text-[13px]">
                 第 {pageIdx + 1} / {pages.length} 页
               </span>
             </header>
 
-            <div className="divide-y divide-rule px-9 py-2 sm:px-11">
+            <div className="divide-y divide-rule px-3.5 py-2 sm:px-8 md:px-11">
               {segs.map((seg) => {
                 const [top, bottom] = pair(
                   {
@@ -298,7 +298,7 @@ export function BilingualSpreadView({
                                 onClick={() =>
                                   void handleCopyText(copyKey, item.raw, "已复制该段译文")
                                 }
-                                className="inline-flex items-center gap-1 rounded-full border border-lapis-rule/80 bg-sheet/90 px-2 py-0.5 text-[11.5px] font-medium text-lapis opacity-0 transition-opacity duration-150 group-hover:opacity-100 focus-visible:opacity-100 hover:bg-sheet cursor-pointer"
+                                className="inline-flex items-center gap-1 rounded-full border border-lapis-rule/80 bg-sheet/90 px-2 py-0.5 text-[11.5px] font-medium text-lapis opacity-100 transition-opacity duration-150 md:opacity-0 md:group-hover:opacity-100 focus-visible:opacity-100 hover:bg-sheet cursor-pointer"
                               >
                                 {copiedId === copyKey ? (
                                   <Check className="h-3 w-3 text-verdigris" strokeWidth={2.2} />
@@ -375,7 +375,7 @@ export function BilingualSpreadView({
                     页序 {pageIdx * 2 + idx + 1}
                   </span>
                 </header>
-                <div className="folio-prose px-10 py-8 sm:px-12">
+                <div className="folio-prose px-4 py-5 sm:px-10 sm:py-8 md:px-12">
                   <ReactMarkdown remarkPlugins={[remarkGfm]}>{sheet.md}</ReactMarkdown>
                 </div>
               </article>

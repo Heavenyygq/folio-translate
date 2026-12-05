@@ -7,9 +7,21 @@ use serde::Deserialize;
 use tokio::{process::Command, time::timeout};
 
 use super::babeldoc::{configure_no_window, find_bundled_babeldoc};
-use crate::error::Result;
+use crate::{
+    config::OAuthTokens,
+    error::Result,
+    models::{AppConfig, ProviderKind},
+    providers::TranslationProviderClient,
+};
 
 const OCR_TIMEOUT: Duration = Duration::from_secs(120);
+
+type VisionContext<'a> = (
+    &'a TranslationProviderClient,
+    &'a AppConfig,
+    Option<&'a OAuthTokens>,
+    ProviderKind,
+);
 
 #[derive(Deserialize)]
 pub struct EmbeddedImage {
@@ -81,6 +93,7 @@ pub async fn ocr_images(
     paths: &[PathBuf],
     source_lang: &str,
     resource_dir: Option<&Path>,
+    _: VisionContext<'_>,
 ) -> Result<Vec<String>> {
     use crate::error::AppError;
     use base64::{engine::general_purpose::STANDARD, Engine};
@@ -163,6 +176,7 @@ pub async fn ocr_images(
     paths: &[PathBuf],
     source_lang: &str,
     _: Option<&Path>,
+    _: VisionContext<'_>,
 ) -> Result<Vec<String>> {
     use std::os::unix::fs::PermissionsExt;
 
@@ -190,13 +204,54 @@ pub async fn ocr_images(
 }
 
 #[cfg(not(any(windows, target_os = "macos")))]
-pub async fn ocr_images(paths: &[PathBuf], _: &str, _: Option<&Path>) -> Result<Vec<String>> {
-    if paths.is_empty() {
-        return Ok(Vec::new());
+pub async fn ocr_images(
+    paths: &[PathBuf],
+    source_lang: &str,
+    _: Option<&Path>,
+    vision: VisionContext<'_>,
+) -> Result<Vec<String>> {
+    ocr_images_with_vision(paths, source_lang, vision).await
+}
+
+#[cfg(any(test, not(any(windows, target_os = "macos"))))]
+pub(crate) async fn ocr_images_with_vision(
+    paths: &[PathBuf],
+    source_lang: &str,
+    (client, config, tokens, provider): VisionContext<'_>,
+) -> Result<Vec<String>> {
+    let mut texts = Vec::with_capacity(paths.len());
+    for path in paths {
+        let Ok(bytes) = tokio::fs::read(path).await else {
+            texts.push(String::new());
+            continue;
+        };
+        let Some((mime, data)) = encode_ocr_image(&bytes) else {
+            texts.push(String::new());
+            continue;
+        };
+        drop(bytes);
+        let result = client.image_text(config, tokens, provider, (mime, &data), source_lang, None).await?;
+        texts.push(result.extracted_text);
     }
-    Err(crate::error::AppError::Document(
-        "当前平台暂不支持图片文字识别。请先提取图片中的文字，再使用文本翻译。".into(),
-    ))
+    Ok(texts)
+}
+
+#[cfg(any(test, not(any(windows, target_os = "macos"))))]
+fn encode_ocr_image(bytes: &[u8]) -> Option<(&'static str, String)> {
+    use base64::{engine::general_purpose::STANDARD, Engine};
+    use image::ImageFormat;
+
+    let format = image::guess_format(bytes).ok()?;
+    match format {
+        ImageFormat::Bmp => {
+            let png = crate::providers::bmp_to_png(bytes).ok()?;
+            Some(("image/png", STANDARD.encode(png)))
+        }
+        ImageFormat::Jpeg | ImageFormat::Png | ImageFormat::WebP => {
+            Some((format.to_mime_type(), STANDARD.encode(bytes)))
+        }
+        _ => None,
+    }
 }
 
 #[cfg(windows)]

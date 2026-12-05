@@ -27,6 +27,7 @@ import type {
 import {
   cancelDocumentTranslation,
   getAppConfig,
+  isMobileRuntime,
   startDocumentTranslation,
   subscribeDocumentEvents,
 } from "@/lib/ipc";
@@ -98,7 +99,11 @@ function loadSidebarWidth(): number {
 }
 
 export function App() {
-  const [tab, setTab] = useState<"documents" | "text">("documents");
+  const [tab, setTab] = useState<"documents" | "text">(() =>
+    isMobileRuntime() || (typeof window !== "undefined" && window.innerWidth < 768)
+      ? "text"
+      : "documents"
+  );
   const [config, setConfig] = useState<AppConfig | null>(null);
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [theme, setTheme] = useState<AppTheme>(() => loadTheme());
@@ -495,9 +500,11 @@ export function App() {
       {/* Seamless Frameless Windows 11 / macOS / Mobile Integrated Title Bar */}
       <TitleBar
         sidebarCollapsed={sidebarCollapsed}
-        activeTabLabel={tab === "documents" ? "文档翻译" : "文本翻译"}
+        activeTabLabel={tab === "documents" ? "文档翻译" : "随手快译"}
+        activeProvider={config.activeProvider}
+        activeProviderLabel={activeProviderLabel}
         onExpandSidebar={() => setSidebarCollapsed(false)}
-        onOpenMobileDrawer={() => setMobileDrawerOpen(true)}
+        onOpenSettings={() => setSettingsOpen(true)}
         onOpenCommandPalette={() => setPaletteOpen(true)}
         onOpenOnboarding={() => setOnboardingOpen(true)}
       />
@@ -511,7 +518,7 @@ export function App() {
         />
       )}
 
-      <div className="relative flex min-h-0 flex-1 overflow-hidden px-2 pb-2 md:px-3 md:pb-3">
+      <div className="relative flex min-h-0 flex-1 overflow-hidden px-0 pb-1 md:px-3 md:pb-3">
         {/* ==================== ZERO-REFLOW SMOOTH COLLAPSIBLE & RESIZABLE SIDEBAR (DRAWER ON MOBILE) ==================== */}
         <div
           style={{ width: sidebarCollapsed ? 0 : sidebarWidth }}
@@ -816,7 +823,7 @@ export function App() {
                           }
                         }}
                         title={job.error ? "移除此错误提示" : "取消此后台任务"}
-                        className="absolute right-1.5 top-2 rounded-md p-1 text-ink-muted opacity-0 transition-opacity duration-150 group-hover:opacity-100 hover:bg-vermilion-tint hover:text-vermilion cursor-pointer"
+                        className="absolute right-1.5 top-2 rounded-md p-1 text-ink-muted opacity-100 transition-opacity duration-150 md:opacity-0 md:group-hover:opacity-100 hover:bg-vermilion-tint hover:text-vermilion cursor-pointer"
                       >
                         <X className="h-3.5 w-3.5" strokeWidth={1.9} />
                       </button>
@@ -887,7 +894,7 @@ export function App() {
                           if (activeHistoryId === entry.id) setActiveHistoryId(null);
                         }}
                         title="删除此记录"
-                        className="absolute right-1.5 top-2 rounded-md p-1 text-ink-muted opacity-0 transition-opacity duration-150 group-hover:opacity-100 hover:bg-vermilion-tint hover:text-vermilion cursor-pointer"
+                        className="absolute right-1.5 top-2 rounded-md p-1 text-ink-muted opacity-100 transition-opacity duration-150 md:opacity-0 md:group-hover:opacity-100 hover:bg-vermilion-tint hover:text-vermilion cursor-pointer"
                       >
                         <Trash2 className="h-3.5 w-3.5" strokeWidth={1.7} />
                       </button>
@@ -1053,22 +1060,8 @@ export function App() {
       {/* Native-Feel Mobile Bottom Navigation Bar (Android / iOS / narrow screens) */}
       <nav
         aria-label="移动端底部导航"
-        className="mica-surface safe-bottom grid shrink-0 grid-cols-4 border-t border-rule px-2 pt-1.5 pb-1.5 md:hidden"
+        className="mica-surface safe-bottom grid shrink-0 grid-cols-4 gap-1 border-t border-rule px-2 pt-1.5 pb-1.5 md:hidden"
       >
-        <button
-          type="button"
-          onClick={() => {
-            setTab("documents");
-            setMobileDrawerOpen(false);
-          }}
-          className={cn(
-            "flex flex-col items-center justify-center gap-0.5 rounded-[var(--radius-control)] py-1 text-[11px] font-medium cursor-pointer",
-            tab === "documents" ? "text-lapis font-semibold" : "text-ink-muted"
-          )}
-        >
-          <FileText className="h-4 w-4" strokeWidth={1.9} />
-          <span>文档</span>
-        </button>
         <button
           type="button"
           onClick={() => {
@@ -1076,22 +1069,43 @@ export function App() {
             setMobileDrawerOpen(false);
           }}
           className={cn(
-            "flex flex-col items-center justify-center gap-0.5 rounded-[var(--radius-control)] py-1 text-[11px] font-medium cursor-pointer",
-            tab === "text" ? "text-verdigris font-semibold" : "text-ink-muted"
+            "flex min-h-[44px] flex-col items-center justify-center gap-0.5 rounded-[var(--radius-control)] py-1 text-[11px] font-medium transition-colors cursor-pointer",
+            tab === "text" && !mobileDrawerOpen && !settingsOpen
+              ? "bg-lapis-tonal/70 text-lapis font-semibold"
+              : "text-ink-muted"
           )}
         >
-          <Languages className="h-4 w-4" strokeWidth={1.9} />
-          <span>文本</span>
+          <Languages className="h-4 w-4" strokeWidth={2} />
+          <span>快译</span>
         </button>
         <button
           type="button"
-          onClick={() => setMobileDrawerOpen(true)}
-          className="relative flex flex-col items-center justify-center gap-0.5 rounded-[var(--radius-control)] py-1 text-[11px] font-medium text-ink-muted cursor-pointer"
+          onClick={() => {
+            setTab("documents");
+            setMobileDrawerOpen(false);
+          }}
+          className={cn(
+            "flex min-h-[44px] flex-col items-center justify-center gap-0.5 rounded-[var(--radius-control)] py-1 text-[11px] font-medium transition-colors cursor-pointer",
+            tab === "documents" && !mobileDrawerOpen && !settingsOpen
+              ? "bg-lapis-tonal/70 text-lapis font-semibold"
+              : "text-ink-muted"
+          )}
         >
-          <Clock className="h-4 w-4" strokeWidth={1.9} />
+          <FileText className="h-4 w-4" strokeWidth={2} />
+          <span>文档</span>
+        </button>
+        <button
+          type="button"
+          onClick={() => setMobileDrawerOpen((v) => !v)}
+          className={cn(
+            "relative flex min-h-[44px] flex-col items-center justify-center gap-0.5 rounded-[var(--radius-control)] py-1 text-[11px] font-medium transition-colors cursor-pointer",
+            mobileDrawerOpen ? "bg-lapis-tonal/70 text-lapis font-semibold" : "text-ink-muted"
+          )}
+        >
+          <Clock className="h-4 w-4" strokeWidth={2} />
           <span>历史</span>
           {runningJobsCount > 0 && (
-            <span className="absolute top-0.5 right-3.5 flex h-4 min-w-4 items-center justify-center rounded-full bg-lapis px-1 text-[9.5px] font-bold text-white">
+            <span className="absolute top-0.5 right-3 flex h-4 min-w-4 items-center justify-center rounded-full bg-lapis px-1 text-[9.5px] font-bold text-white">
               {runningJobsCount}
             </span>
           )}
@@ -1102,9 +1116,12 @@ export function App() {
             setMobileDrawerOpen(false);
             setSettingsOpen(true);
           }}
-          className="flex flex-col items-center justify-center gap-0.5 rounded-[var(--radius-control)] py-1 text-[11px] font-medium text-ink-muted cursor-pointer"
+          className={cn(
+            "flex min-h-[44px] flex-col items-center justify-center gap-0.5 rounded-[var(--radius-control)] py-1 text-[11px] font-medium transition-colors cursor-pointer",
+            settingsOpen ? "bg-lapis-tonal/70 text-lapis font-semibold" : "text-ink-muted"
+          )}
         >
-          <Settings2 className="h-4 w-4" strokeWidth={1.9} />
+          <Settings2 className="h-4 w-4" strokeWidth={2} />
           <span>设置</span>
         </button>
       </nav>
@@ -1137,7 +1154,7 @@ export function App() {
       />
 
       {bgToast && (
-        <div className="acrylic-modal motion-toast fixed right-5 bottom-5 z-50 flex items-center gap-3 rounded-[var(--radius-card)] border border-verdigris-rule px-4 py-3 text-[13px] text-ink shadow-lg">
+        <div className="acrylic-modal motion-toast fixed right-3 bottom-20 left-3 z-50 flex items-center justify-between gap-2 rounded-[var(--radius-card)] border border-verdigris-rule px-3.5 py-2.5 text-[13px] text-ink shadow-lg md:right-5 md:bottom-5 md:left-auto md:px-4 md:py-3">
           <CheckCircle2 className="h-4 w-4 shrink-0 text-verdigris" strokeWidth={2} />
           <span className="font-medium">{bgToast.title}</span>
           <button

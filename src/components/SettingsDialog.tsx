@@ -42,6 +42,7 @@ import {
   getCacheStats,
   getLocalLlmStatus,
   installBabeldoc,
+  isMobileRuntime,
   saveAppConfig,
   startChatgptOAuth,
   stopLocalLlm,
@@ -606,12 +607,18 @@ export function SettingsDialog({
     }
   }
 
+  const onMobile = isMobileRuntime();
+  const visibleProviders = onMobile
+    ? PROVIDERS.filter((p) => p.id !== "local_openai" || draft.activeProvider === "local_openai")
+    : PROVIDERS;
+
   return (
     <Dialog.Root open={open} onOpenChange={onOpenChange}>
       <Dialog.Portal>
-        <Dialog.Overlay className="motion-overlay fixed inset-0 z-40 bg-black/22 backdrop-blur-[6px]" />
-        <div className="pointer-events-none fixed inset-0 z-50 flex items-center justify-center p-4 sm:p-6">
-          <Dialog.Content className="motion-dialog acrylic-modal pointer-events-auto max-h-[86vh] w-full max-w-[580px] overflow-y-auto rounded-[var(--radius-shell)] p-6 focus:outline-none">
+        <Dialog.Overlay className="motion-overlay fixed inset-0 z-40 bg-black/28 backdrop-blur-[6px]" />
+        <div className="pointer-events-none fixed inset-0 z-50 flex items-end justify-center p-0 md:items-center md:p-6">
+          <Dialog.Content className="motion-sheet md:motion-dialog acrylic-modal safe-bottom pointer-events-auto max-h-[92dvh] w-full max-w-[580px] overflow-y-auto rounded-t-[26px] rounded-b-none px-4 pt-3 pb-5 focus:outline-none md:max-h-[86vh] md:rounded-[var(--radius-shell)] md:p-6">
+          <div className="mx-auto mb-3 h-1 w-10 rounded-full bg-rule-strong/60 md:hidden" />
           <div className="flex items-start justify-between pb-4">
             <div>
               <Dialog.Title className="font-editorial text-[22px] font-semibold text-ink">
@@ -657,7 +664,7 @@ export function SettingsDialog({
                 aria-label="翻译服务提供方"
                 className="flex flex-wrap gap-1.5"
               >
-                {PROVIDERS.map((item) => {
+                {visibleProviders.map((item) => {
                   const active = draft.activeProvider === item.id;
                   return (
                     <button
@@ -1553,7 +1560,7 @@ export function SettingsDialog({
                 <div className="flex flex-wrap items-center justify-between gap-3">
                   <div>
                     <div className="text-[14px] font-semibold text-ink">界面缩放比例</div>
-                    <div className="text-[11.5px] text-ink-muted">
+                    <div className="hidden text-[11.5px] text-ink-muted md:block">
                       支持快捷键 Ctrl + / - / 0 随时调节
                     </div>
                   </div>
@@ -1611,6 +1618,17 @@ export function SettingsDialog({
             </Tabs.Content>
 
             <Tabs.Content value="engine" className="divide-y divide-rule">
+              {onMobile ? (
+                <div className="pb-4">
+                  <div className="flex items-baseline justify-between gap-4">
+                    <div className="text-[15px] font-semibold text-ink">移动端轻量化引擎</div>
+                    <span className="text-[13px] font-medium text-verdigris">已内置</span>
+                  </div>
+                  <p className="mt-1 text-[13px] text-ink-muted">
+                    手机端已内置轻量文档解析（PDF / Word / PPT / Markdown）与多模态拍照/相册识图翻译，无需安装桌面端 Python 或本地大模型组件。
+                  </p>
+                </div>
+              ) : (
               <div className="pb-4">
                 <div className="flex items-baseline justify-between gap-4">
                   <div className="text-[15px] font-semibold text-ink">BabelDOC PDF 保排版引擎</div>
@@ -1665,6 +1683,7 @@ export function SettingsDialog({
                   </div>
                 )}
               </div>
+              )}
 
               <div className="py-4">
                 <div className="mb-2.5 text-[15px] font-semibold text-ink">温和限速节奏</div>

@@ -33,8 +33,10 @@ import {
   exportComposedDocument,
   getDocumentArtifact,
   inspectDocument,
+  isMobileRuntime,
   isTauriRuntime,
   pickDocumentFile,
+  pickImageFile,
 } from "@/lib/ipc";
 import { convertFileSrc } from "@tauri-apps/api/core";
 import { getCurrentWebview } from "@tauri-apps/api/webview";
@@ -192,20 +194,27 @@ export function DocumentWorkbench({
   const [startingProgress, setStartingProgress] = useState<JobProgressEvent | null>(null);
   const [artifact, setArtifact] = useState<BilingualDocumentArtifact | null>(null);
 
-  const [layoutMode, setLayoutMode] = useState<LayoutMode>("side_by_side");
+  const isNarrowViewport =
+    typeof window !== "undefined" ? window.innerWidth < 768 : isMobileRuntime();
+
+  const [layoutMode, setLayoutMode] = useState<LayoutMode>(
+    isNarrowViewport ? "top_bottom" : "side_by_side"
+  );
   const [order, setOrder] = useState<BilingualOrder>("source_first");
   const [swapTurns, setSwapTurns] = useState(0);
   const [langSwapTurns, setLangSwapTurns] = useState(0);
   const [fontScale, setFontScale] = useState<ReaderFontScale>("comfortable");
   const [composed, setComposed] = useState<ComposedOutput | null>(null);
   const [composing, setComposing] = useState(false);
-  const [previewEngine, setPreviewEngine] = useState<"native" | "spread">("native");
+  const [previewEngine, setPreviewEngine] = useState<"native" | "spread">(
+    isNarrowViewport ? "spread" : "native"
+  );
   const [exporting, setExporting] = useState(false);
   const [toast, setToast] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [isDragging, setIsDragging] = useState(false);
   const [activePageIndex, setActivePageIndex] = useState<number>(0);
-  const [composerCollapsed, setComposerCollapsed] = useState(false);
+  const [composerCollapsed, setComposerCollapsed] = useState(isNarrowViewport);
   const [composerWidth, setComposerWidth] = useState(296);
   const [isResizingComposer, setIsResizingComposer] = useState(false);
   const [elapsedSec, setElapsedSec] = useState(0);
@@ -448,10 +457,19 @@ export function DocumentWorkbench({
       setArtifact(null);
       setComposed(null);
       setStartingProgress(null);
-      setPreviewEngine(meta.format === "md" || !isTauriRuntime() ? "spread" : "native");
+      setPreviewEngine(
+        meta.format === "md" || isMobileRuntime() || !isTauriRuntime() ? "spread" : "native"
+      );
     } catch (err) {
       setError(err instanceof Error ? err.message : String(err));
     }
+  }
+
+  async function handlePickImage() {
+    setError(null);
+    const path = await pickImageFile();
+    if (!path) return;
+    await handlePickFile(path);
   }
 
   async function handleStartTranslation() {
@@ -644,19 +662,19 @@ export function DocumentWorkbench({
       {currentStep === 1 && (
         <div
           key="step-1"
-          className="motion-enter flex flex-1 items-center justify-center overflow-y-auto px-6 py-6"
+          className="motion-enter flex flex-1 items-start justify-center overflow-y-auto px-3 py-3 md:items-center md:px-6 md:py-6"
         >
-          <div className="w-full max-w-[820px] space-y-4">
+          <div className="w-full max-w-[820px] space-y-3 md:space-y-4">
             {/* Top Floating Utility Strip: Language Pair Pill + Active Engine Pill */}
-            <div className="flex flex-wrap items-center justify-between gap-3">
-              <div className="mica-surface inline-flex items-center gap-1 rounded-full border px-2 py-1.5">
-                <div className="relative flex items-center">
-                  <span className="pointer-events-none ml-2.5 h-2 w-2 rounded-full bg-vermilion-solid" />
+            <div className="flex flex-col gap-2.5 md:flex-row md:flex-wrap md:items-center md:justify-between md:gap-3">
+              <div className="mica-surface grid w-full grid-cols-[1fr_auto_1fr] items-center gap-1 rounded-full border px-2 py-1.5 md:inline-flex md:w-auto">
+                <div className="relative flex items-center justify-center md:justify-start">
+                  <span className="pointer-events-none ml-1.5 h-2 w-2 shrink-0 rounded-full bg-vermilion-solid md:ml-2.5" />
                   <select
                     aria-label="源语言"
                     value={sourceLang}
                     onChange={(e) => setSourceLang(e.target.value)}
-                    className="h-8 appearance-none bg-transparent pl-2 pr-7 text-[13.5px] font-semibold text-ink focus:outline-none cursor-pointer"
+                    className="h-9 w-full appearance-none bg-transparent pl-2 pr-6 text-center text-[14px] font-semibold text-ink focus:outline-none cursor-pointer md:h-8 md:w-auto md:pr-7 md:text-left md:text-[13.5px]"
                   >
                     {LANGUAGES.map((l) => (
                       <option key={l.code} value={l.code}>
@@ -672,22 +690,22 @@ export function DocumentWorkbench({
                   disabled={sourceLang === "auto"}
                   onClick={handleSwapLanguages}
                   title={sourceLang === "auto" ? "请先指定源语言后再互换" : "互换源语言与目标语言"}
-                  className="flex h-7 w-7 items-center justify-center rounded-full text-ink-secondary transition-[background-color,color,transform] duration-150 hover:bg-sheet/80 hover:text-ink disabled:opacity-35 cursor-pointer"
+                  className="flex h-9 w-9 items-center justify-center rounded-full text-ink-secondary transition-[background-color,color,transform] duration-150 hover:bg-sheet/80 hover:text-ink disabled:opacity-35 cursor-pointer md:h-7 md:w-7"
                 >
                   <ArrowLeftRight
-                    className="h-3.5 w-3.5 transition-transform duration-300 ease-[cubic-bezier(0.22,1,0.36,1)]"
+                    className="h-4 w-4 transition-transform duration-300 ease-[cubic-bezier(0.22,1,0.36,1)] md:h-3.5 md:w-3.5"
                     style={{ transform: `rotate(${langSwapTurns * 180}deg)` }}
                     strokeWidth={1.8}
                   />
                 </button>
 
-                <div className="relative flex items-center">
-                  <span className="pointer-events-none ml-2 h-2 w-2 rounded-full bg-lapis" />
+                <div className="relative flex items-center justify-center md:justify-start">
+                  <span className="pointer-events-none ml-1.5 h-2 w-2 shrink-0 rounded-full bg-lapis md:ml-2" />
                   <select
                     aria-label="目标语言"
                     value={targetLang}
                     onChange={(e) => setTargetLang(e.target.value)}
-                    className="h-8 appearance-none bg-transparent pl-2 pr-7 text-[13.5px] font-semibold text-lapis focus:outline-none cursor-pointer"
+                    className="h-9 w-full appearance-none bg-transparent pl-2 pr-6 text-center text-[14px] font-semibold text-lapis focus:outline-none cursor-pointer md:h-8 md:w-auto md:pr-7 md:text-left md:text-[13.5px]"
                   >
                     {TARGET_LANGUAGES.map((l) => (
                       <option key={l.code} value={l.code}>
@@ -703,7 +721,7 @@ export function DocumentWorkbench({
                 type="button"
                 onClick={onOpenSettings}
                 title="切换 AI 引擎或配置自定义 API"
-                className="mica-surface inline-flex items-center gap-2 rounded-full border px-3.5 py-2 text-[12.5px] font-medium text-ink-secondary transition-[transform,border-color,color] duration-150 hover:-translate-y-0.5 hover:border-rule-strong hover:text-ink active:scale-95 cursor-pointer"
+                className="mica-surface hidden items-center gap-2 rounded-full border px-3.5 py-2 text-[12.5px] font-medium text-ink-secondary transition-[transform,border-color,color] duration-150 hover:-translate-y-0.5 hover:border-rule-strong hover:text-ink active:scale-95 md:inline-flex cursor-pointer"
               >
                 <ProviderIcon provider={config.activeProvider} className="h-3.5 w-3.5" />
                 <span className="font-semibold text-ink">
@@ -713,44 +731,62 @@ export function DocumentWorkbench({
               </button>
             </div>
 
-            {/* Hero Dropzone Surface */}
+            {/* Hero Surface (Mobile Action Card vs Desktop Dropzone) */}
             <div
               className={cn(
-                "mica-surface relative overflow-hidden rounded-[var(--radius-shell)] border p-8 sm:p-10 transition-[transform,box-shadow,border-color] duration-200",
+                "mica-surface relative overflow-hidden rounded-[var(--radius-shell)] border p-4 sm:p-8 md:p-10 transition-[transform,box-shadow,border-color] duration-200",
                 isDragging && "scale-[1.01] border-lapis ring-4 ring-lapis/20"
               )}
             >
               <div
                 className={cn(
-                  "flex flex-col items-center justify-center rounded-[var(--radius-card)] border-2 border-dashed px-6 py-10 text-center transition-colors duration-200",
+                  "flex flex-col items-center justify-center rounded-[var(--radius-card)] px-4 py-6 text-center transition-colors duration-200 md:border-2 md:border-dashed md:px-6 md:py-10",
                   isDragging
                     ? "border-lapis bg-lapis-tint/55"
                     : "border-rule-strong/55 bg-sheet/40 hover:border-lapis/55 hover:bg-sheet/55"
                 )}
               >
                 {theme === "parchment" || theme === "retro-poster" || theme === "retro-hifi" ? (
-                  <ThemeUploadGraphic theme={theme} className="h-16 w-16" />
+                  <ThemeUploadGraphic theme={theme} className="h-14 w-14 md:h-16 md:w-16" />
                 ) : (
-                  <div className="flex h-14 w-14 items-center justify-center rounded-2xl bg-lapis-tonal text-lapis shadow-xs">
-                    <FileUp className="h-6 w-6" strokeWidth={1.7} />
+                  <div className="flex h-12 w-12 items-center justify-center rounded-2xl bg-lapis-tonal text-lapis shadow-xs md:h-14 md:w-14">
+                    <FileUp className="h-5 w-5 md:h-6 md:w-6" strokeWidth={1.7} />
                   </div>
                 )}
 
-                <h1 className="font-editorial mt-5 text-[24px] font-bold tracking-[-0.02em] text-ink">
-                  {isDragging ? "松开鼠标即可载入文档" : "拖放文档到此处开始翻译"}
+                <h1 className="font-editorial mt-4 text-[21px] font-bold tracking-[-0.02em] text-ink md:mt-5 md:text-[24px]">
+                  <span className="md:hidden">导入手机文档或相册图片</span>
+                  <span className="hidden md:inline">
+                    {isDragging ? "松开鼠标即可载入文档" : "拖放文档到此处开始翻译"}
+                  </span>
                 </h1>
-                <p className="mt-1.5 max-w-md text-[13.5px] text-ink-muted">
-                  一次翻译生成结构化双语文档，随后自由切换四种对照排版与顺序，不重复消耗额度
+                <p className="mt-1.5 max-w-md text-[13px] text-ink-muted md:text-[13.5px]">
+                  一次翻译生成结构化双语文档，随后自由切换上下对照、纯译文等四种排版，不重复消耗额度
                 </p>
 
-                <div className="mt-6 flex flex-wrap items-center justify-center gap-3">
-                  <Button variant="brand" size="lg" onClick={() => void handlePickFile()}>
+                <div className="mt-5 flex w-full flex-col gap-2.5 sm:w-auto sm:flex-row sm:flex-wrap sm:items-center sm:justify-center md:mt-6 md:gap-3">
+                  <Button
+                    variant="brand"
+                    size="lg"
+                    className="w-full sm:w-auto"
+                    onClick={() => void handlePickFile()}
+                  >
                     <FolderOpen className="h-4 w-4" strokeWidth={1.8} />
-                    选择本地文档
+                    选择文档 (PDF / Word / PPT)
                   </Button>
                   <Button
                     variant="secondary"
                     size="lg"
+                    className="w-full sm:w-auto md:hidden"
+                    onClick={() => void handlePickImage()}
+                  >
+                    <ImageIcon className="h-4 w-4" strokeWidth={1.8} />
+                    从相册选图翻译
+                  </Button>
+                  <Button
+                    variant="outline"
+                    size="lg"
+                    className="w-full sm:w-auto"
                     onClick={() => void handlePickFile("demo://Folio-Architecture-Paper.md")}
                   >
                     <Sparkles className="h-4 w-4" strokeWidth={1.8} />
@@ -759,17 +795,17 @@ export function DocumentWorkbench({
                 </div>
 
                 {/* Clean Format Capability Pills */}
-                <div className="mt-8 flex flex-wrap items-center justify-center gap-2">
+                <div className="mt-6 flex flex-wrap items-center justify-center gap-1.5 md:mt-8 md:gap-2">
                   {SUPPORTED_FORMATS.map((fmt) => (
                     <button
                       key={fmt.code}
                       type="button"
                       onClick={() => void handlePickFile()}
-                      className="inline-flex items-center gap-2 rounded-full border border-rule bg-sheet/75 px-3 py-1 text-[12px] text-ink-secondary transition-[border-color,background-color,transform] duration-150 hover:-translate-y-0.5 hover:border-rule-strong hover:bg-sheet hover:text-ink cursor-pointer"
+                      className="inline-flex items-center gap-1.5 rounded-full border border-rule bg-sheet/75 px-2.5 py-1 text-[11.5px] text-ink-secondary transition-[border-color,background-color,transform] duration-150 hover:-translate-y-0.5 hover:border-rule-strong hover:bg-sheet hover:text-ink cursor-pointer md:gap-2 md:px-3 md:text-[12px]"
                     >
                       <span className={`h-2 w-2 rounded-full ${fmt.swatch}`} />
                       <span className="font-semibold text-ink">{fmt.name}</span>
-                      <span className="text-ink-muted">{fmt.detail}</span>
+                      <span className="hidden text-ink-muted sm:inline">{fmt.detail}</span>
                     </button>
                   ))}
                 </div>
@@ -801,17 +837,20 @@ export function DocumentWorkbench({
 
       {/* ==================== STEP 2: CONFIRM & TRANSLATE ==================== */}
       {currentStep === 2 && displayMeta && (
-        <div key="step-2" className="motion-enter flex flex-1 items-center justify-center overflow-y-auto px-8 py-8">
-          <div className="mica-surface w-full max-w-2xl rounded-[var(--radius-shell)] border p-8">
-            <div className="flex items-start justify-between gap-4 border-b border-rule pb-5">
-              <div>
-                <div className="text-[13px] font-medium text-ochre">
+        <div
+          key="step-2"
+          className="motion-enter flex flex-1 items-start justify-center overflow-y-auto px-3 py-3 md:items-center md:px-8 md:py-8"
+        >
+          <div className="mica-surface w-full max-w-2xl rounded-[var(--radius-shell)] border p-4 md:p-8">
+            <div className="flex items-start justify-between gap-3 border-b border-rule pb-4 md:gap-4 md:pb-5">
+              <div className="min-w-0">
+                <div className="text-[12.5px] font-medium text-ochre md:text-[13px]">
                   第二步 · 确认文件并开始翻译
                 </div>
-                <h2 className="font-editorial mt-1 text-[24px] font-bold text-ink">
+                <h2 className="font-editorial mt-1 truncate text-[20px] font-bold text-ink md:text-[24px]">
                   {displayMeta.fileName}
                 </h2>
-                <p className="mt-1 text-[13.5px] text-ink-muted tabular-nums">
+                <p className="mt-1 text-[13px] text-ink-muted tabular-nums md:text-[13.5px]">
                   {displayMeta.format.toUpperCase()} · {formatBytes(displayMeta.sizeBytes)} · 约{" "}
                   {displayMeta.pageCount} 页 / {displayMeta.segmentEstimate} 段内容
                 </p>
@@ -944,11 +983,16 @@ export function DocumentWorkbench({
                 </div>
               </div>
             ) : (
-              <div className="mt-7 flex items-center justify-between gap-3">
-                <Button variant="outline" onClick={handleReset}>
+              <div className="mt-6 flex flex-col-reverse gap-2.5 sm:flex-row sm:items-center sm:justify-between md:mt-7 md:gap-3">
+                <Button variant="outline" className="w-full sm:w-auto" onClick={handleReset}>
                   更换文档
                 </Button>
-                <Button variant="brand" size="lg" onClick={() => void handleStartTranslation()}>
+                <Button
+                  variant="brand"
+                  size="lg"
+                  className="w-full sm:w-auto"
+                  onClick={() => void handleStartTranslation()}
+                >
                   开始翻译并预览排版
                 </Button>
               </div>
@@ -966,23 +1010,59 @@ export function DocumentWorkbench({
       {/* ==================== STEP 3: INTERACTIVE COMPOSER + READER ==================== */}
       {currentStep === 3 && artifact && (
         <div key="step-3" className="motion-enter relative flex flex-1 overflow-hidden">
-          {/* Smooth Zero-Reflow Collapsible & Resizable Composer Column */}
+          {/* Mobile Bottom-Sheet Backdrop for Composer */}
+          {!composerCollapsed && (
+            <div
+              onClick={() => setComposerCollapsed(true)}
+              aria-hidden="true"
+              className="fixed inset-0 z-40 bg-black/40 backdrop-blur-[2px] md:hidden"
+            />
+          )}
+
+          {/* Mobile Slide-Up Sheet / Desktop Collapsible & Resizable Composer Column */}
           <div
-            style={{ width: composerCollapsed ? 0 : composerWidth }}
+            style={
+              typeof window !== "undefined" && window.innerWidth >= 768
+                ? { width: composerCollapsed ? 0 : composerWidth }
+                : undefined
+            }
             className={cn(
-              "relative h-full shrink-0 overflow-hidden will-change-[width]",
-              !isResizingComposer && "transition-[width] duration-[280ms] ease-[cubic-bezier(0.22,1,0.36,1)]"
+              "will-change-[width]",
+              composerCollapsed
+                ? "hidden md:relative md:block md:h-full md:shrink-0 md:overflow-hidden"
+                : "fixed inset-x-0 bottom-0 z-50 max-h-[82dvh] md:static md:inset-auto md:z-auto md:h-full md:max-h-none md:shrink-0 md:overflow-hidden",
+              !isResizingComposer &&
+                "md:transition-[width] md:duration-[280ms] md:ease-[cubic-bezier(0.22,1,0.36,1)]"
             )}
           >
             <aside
-              style={{ width: composerWidth }}
+              style={
+                typeof window !== "undefined" && window.innerWidth >= 768
+                  ? { width: composerWidth }
+                  : undefined
+              }
               className={cn(
-                "acrylic-rail flex h-full flex-col overflow-hidden rounded-[var(--radius-shell)] transition-[transform,opacity] duration-[240ms] ease-[cubic-bezier(0.22,1,0.36,1)] will-change-transform",
+                "acrylic-rail motion-sheet safe-bottom flex max-h-[82dvh] w-full flex-col overflow-hidden rounded-t-[24px] rounded-b-none border-t border-rule md:h-full md:max-h-none md:rounded-[var(--radius-shell)] md:border-t-0 md:transition-[transform,opacity] md:duration-[240ms] md:ease-[cubic-bezier(0.22,1,0.36,1)] will-change-transform",
                 composerCollapsed
-                  ? "-translate-x-4 scale-[0.98] opacity-0 pointer-events-none"
+                  ? "md:-translate-x-4 md:scale-[0.98] md:opacity-0 md:pointer-events-none"
                   : "translate-x-0 scale-100 opacity-100"
               )}
             >
+            {/* Mobile Bottom Sheet Handle & Header */}
+            <div className="flex flex-col items-center border-b border-rule px-4 pt-2.5 pb-2.5 md:hidden">
+              <span className="mb-2 h-1 w-10 rounded-full bg-rule-strong/60" />
+              <div className="flex w-full items-center justify-between">
+                <span className="text-[14px] font-bold text-ink">排版、顺序与目录</span>
+                <button
+                  type="button"
+                  onClick={() => setComposerCollapsed(true)}
+                  aria-label="收起排版抽屉"
+                  className="flex h-8 w-8 items-center justify-center rounded-full text-ink-muted hover:bg-sheet hover:text-ink cursor-pointer"
+                >
+                  <X className="h-4 w-4" />
+                </button>
+              </div>
+            </div>
             <div className="flex-1 divide-y divide-rule overflow-y-auto">
               {/* Compact Status Strip */}
               <div className="flex items-center justify-between bg-verdigris-tint/75 px-5 py-3 text-[13px] font-semibold text-verdigris tabular-nums">
@@ -1200,7 +1280,7 @@ export function DocumentWorkbench({
               title="拖动调整排版栏宽度（双击恢复默认）"
               onPointerDown={handleStartComposerResize}
               onDoubleClick={() => setComposerWidth(296)}
-              className="group flex w-3 shrink-0 cursor-col-resize items-center justify-center select-none"
+              className="group hidden w-3 shrink-0 cursor-col-resize items-center justify-center select-none md:flex"
             >
               <span
                 className={cn(
@@ -1214,22 +1294,23 @@ export function DocumentWorkbench({
           )}
 
           {/* Right Frosted Reading Stage */}
-          <div className="flex min-w-0 flex-1 flex-col gap-3 overflow-hidden">
-            <div className="mica-surface flex flex-wrap items-center justify-between gap-3 rounded-[var(--radius-card)] border px-4 py-2.5">
-              <div className="flex min-w-0 items-center gap-2.5">
+          <div className="flex min-w-0 flex-1 flex-col gap-2 overflow-hidden md:gap-3">
+            <div className="mica-surface flex flex-wrap items-center justify-between gap-2 rounded-[var(--radius-card)] border px-3 py-2 md:gap-3 md:px-4 md:py-2.5">
+              <div className="flex min-w-0 flex-1 items-center gap-2 md:gap-2.5">
                 <button
                   type="button"
                   onClick={() => setComposerCollapsed((v) => !v)}
                   title={composerCollapsed ? "展开排版与目录栏" : "收起排版与目录栏（专注阅读）"}
-                  className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full text-ink-secondary transition-colors hover:bg-sheet/80 hover:text-ink cursor-pointer"
+                  className="flex h-8 shrink-0 items-center justify-center gap-1 rounded-full border border-rule bg-sheet/80 px-2.5 text-[12px] font-semibold text-ink transition-colors hover:bg-sheet md:w-8 md:border-0 md:bg-transparent md:px-0 md:text-ink-secondary cursor-pointer"
                 >
                   {composerCollapsed ? (
                     <PanelLeftOpen className="h-4 w-4" strokeWidth={1.8} />
                   ) : (
                     <PanelLeftClose className="h-4 w-4" strokeWidth={1.8} />
                   )}
+                  <span className="md:hidden">排版</span>
                 </button>
-                <span className="font-editorial truncate text-[17px] font-bold text-ink">
+                <span className="font-editorial truncate text-[15px] font-bold text-ink md:text-[17px]">
                   {artifact.meta.fileName}
                 </span>
                 <span className="hidden text-[13px] text-ink-muted sm:inline">
@@ -1237,9 +1318,43 @@ export function DocumentWorkbench({
                 </span>
               </div>
 
-              <div className="flex items-center gap-3">
+              <div className="flex items-center gap-1.5 md:gap-3">
+                {/* Mobile 1-Tap Order Swap & Export */}
+                {layoutMode !== "translated_only" && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const nextOrder: BilingualOrder =
+                        order === "source_first" ? "target_first" : "source_first";
+                      setOrder(nextOrder);
+                      setSwapTurns((n) => n + 1);
+                      showFeedback(
+                        nextOrder === "target_first" ? "已切换：译文在前" : "已切换：原文在前"
+                      );
+                    }}
+                    title="互换原文译文顺序"
+                    className="flex h-8 w-8 items-center justify-center rounded-full border border-rule bg-sheet/80 text-ink-secondary md:hidden cursor-pointer"
+                  >
+                    <ArrowUpDown className="h-3.5 w-3.5" strokeWidth={1.8} />
+                  </button>
+                )}
+                <button
+                  type="button"
+                  disabled={exporting || composing}
+                  onClick={() => void handleExport()}
+                  title="导出文档"
+                  className="flex h-8 items-center gap-1 rounded-full bg-lapis px-2.5 text-[12px] font-semibold text-white md:hidden cursor-pointer"
+                >
+                  {exporting ? (
+                    <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                  ) : (
+                    <Download className="h-3.5 w-3.5" strokeWidth={1.9} />
+                  )}
+                  <span>导出</span>
+                </button>
+
                 {/* 3D-feel Segmented Font Size Control */}
-                <div className="inline-flex overflow-hidden rounded-full border border-rule-strong bg-sheet/90 text-[12.5px] shadow-[0_1.5px_0_var(--color-rule)]">
+                <div className="hidden overflow-hidden rounded-full border border-rule-strong bg-sheet/90 text-[12.5px] shadow-[0_1.5px_0_var(--color-rule)] sm:inline-flex">
                   {(
                     [
                       { id: "normal", label: "标准" },
@@ -1288,7 +1403,7 @@ export function DocumentWorkbench({
               </div>
             )}
 
-            <div ref={readerScrollRef} className="flex-1 overflow-y-auto px-7 pt-6">
+            <div ref={readerScrollRef} className="flex-1 overflow-y-auto px-2.5 pt-2.5 md:px-7 md:pt-6">
               {composing && (
                 <div className="mb-4 flex items-center justify-center gap-2 text-[13.5px] text-ink-muted">
                   <Loader2 className="h-4 w-4 animate-spin text-lapis" />
@@ -1344,7 +1459,7 @@ export function DocumentWorkbench({
           {toast && (
             <div
               key={toast}
-              className="motion-toast acrylic-modal pointer-events-none fixed bottom-6 left-1/2 z-50 flex -translate-x-1/2 items-center gap-2.5 rounded-full px-5 py-2.5 text-[13.5px] font-semibold text-ink"
+              className="motion-toast acrylic-modal pointer-events-none fixed bottom-20 left-1/2 z-50 flex max-w-[92vw] -translate-x-1/2 items-center gap-2.5 rounded-full px-4 py-2 text-[13px] font-semibold text-ink md:bottom-6 md:px-5 md:py-2.5 md:text-[13.5px]"
             >
               <span className="flex h-5 w-5 items-center justify-center rounded-full bg-verdigris-solid text-white">
                 <Check className="h-3.5 w-3.5" strokeWidth={2.5} />

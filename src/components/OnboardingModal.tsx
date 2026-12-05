@@ -12,6 +12,7 @@ import {
   X,
 } from "lucide-react";
 import { THEME_OPTIONS, type AppTheme } from "@/lib/theme";
+import { isMobileRuntime } from "@/lib/ipc";
 import { ThemeFolioMark } from "@/components/ui/RetroGraphics";
 import { Button } from "@/components/ui/primitives";
 import { cn } from "@/lib/utils";
@@ -53,6 +54,7 @@ export function OnboardingModal({
 }: OnboardingModalProps) {
   const [step, setStep] = useState(0);
   const totalSteps = 4;
+  const onMobile = isMobileRuntime();
 
   useEffect(() => {
     if (!open) return;
@@ -83,16 +85,17 @@ export function OnboardingModal({
 
   return (
     <div
-      className="motion-overlay fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4 backdrop-blur-xs"
+      className="motion-overlay fixed inset-0 z-50 flex items-end justify-center bg-black/40 p-0 backdrop-blur-xs sm:items-center sm:p-4"
       role="dialog"
       aria-modal="true"
       aria-label="Folio Translate 功能介绍与新手引导"
       onClick={handleFinish}
     >
       <div
-        className="acrylic-modal motion-dialog relative flex max-h-[86vh] w-full max-w-[660px] flex-col overflow-hidden rounded-[var(--radius-shell)] border"
+        className="acrylic-modal motion-sheet sm:motion-dialog safe-bottom relative flex max-h-[90dvh] w-full max-w-[660px] flex-col overflow-hidden rounded-t-[26px] rounded-b-none border sm:max-h-[86vh] sm:rounded-[var(--radius-shell)]"
         onClick={(e) => e.stopPropagation()}
       >
+        <div className="mx-auto mt-2.5 h-1 w-10 rounded-full bg-rule-strong/60 sm:hidden" />
         {/* Header */}
         <div className="flex items-center justify-between gap-3 border-b border-rule px-6 py-4">
           <div className="flex items-center gap-2.5">
@@ -125,11 +128,15 @@ export function OnboardingModal({
                   <Sparkles className="h-3.5 w-3.5" />
                   欢迎使用 Folio Translate
                 </div>
-                <h2 className="font-editorial mt-2.5 text-[24px] font-bold leading-snug text-ink">
-                  把外文 PDF、Word、PPT 变成赏心悦目的双语译本
+                <h2 className="font-editorial mt-2.5 text-[21px] font-bold leading-snug text-ink sm:text-[24px]">
+                  {onMobile
+                    ? "拍照识图、粘贴即译与双语文档，一机全搞定"
+                    : "把外文 PDF、Word、PPT 变成赏心悦目的双语译本"}
                 </h2>
-                <p className="mt-1.5 text-[13.5px] leading-relaxed text-ink-secondary">
-                  无需复杂配置，拖入文件即可自动保留原文档公式、表格与版式，并支持翻译完成后自由切换多种双语对照排版。
+                <p className="mt-1.5 text-[13px] leading-relaxed text-ink-secondary sm:text-[13.5px]">
+                  {onMobile
+                    ? "专为手机单手操作设计：随时拍照或选图识字翻译、剪贴板一键粘贴即译、全屏大字给对方看，也能直接导入手机文档双语阅读。"
+                    : "无需复杂配置，拖入文件即可自动保留原文档公式、表格与版式，并支持翻译完成后自由切换多种双语对照排版。"}
                 </p>
               </div>
 
