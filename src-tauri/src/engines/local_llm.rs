@@ -20,16 +20,17 @@ use tokio::io::AsyncWriteExt;
 use crate::commands::AppState;
 
 const PREFERRED_PORT: u16 = 18434;
+const IS_MOBILE: bool = cfg!(any(target_os = "android", target_os = "ios"));
 const ENGINE_NAME: &str = if cfg!(windows) { "llama-server.exe" } else { "llama-server" };
-const PLATFORM_NOTICE: Option<&str> = if cfg!(any(target_os = "android", target_os = "ios")) {
-    Some("移动设备暂不支持一键部署本地大模型。请在设置中选择云端 AI，或填写局域网内的本地大模型服务地址。")
-} else if cfg!(any(
+const PLATFORM_NOTICE: Option<&str> = if cfg!(any(
+    target_os = "android",
+    target_os = "ios",
     all(windows, target_arch = "x86_64"),
     all(target_os = "macos", any(target_arch = "aarch64", target_arch = "x86_64"))
 )) {
     None
 } else {
-    Some("本地大模型一键部署目前支持 Windows x64 和 macOS（Apple Silicon 或 Intel）。")
+    Some("本地大模型一键部署目前支持 Windows x64、macOS、Android 和 iOS。")
 };
 const DOMESTIC: &str = "国内通道";
 const OVERSEAS: &str = "海外通道";
@@ -68,15 +69,26 @@ pub enum LocalLlmPresetId {
     Qwen2b,
     #[serde(rename = "qwen3.5-4b")]
     Qwen4b,
+    #[serde(rename = "qwen3-0.6b")]
+    Qwen3_06b,
+    #[serde(rename = "qwen3-1.7b")]
+    Qwen3_17b,
 }
 
-const PRESETS: [LocalLlmPresetId; 2] = [LocalLlmPresetId::Qwen2b, LocalLlmPresetId::Qwen4b];
+const PRESETS: [LocalLlmPresetId; 4] = [
+    LocalLlmPresetId::Qwen3_06b,
+    LocalLlmPresetId::Qwen3_17b,
+    LocalLlmPresetId::Qwen2b,
+    LocalLlmPresetId::Qwen4b,
+];
 
 impl LocalLlmPresetId {
     fn id(self) -> &'static str {
         match self {
             Self::Qwen2b => "qwen3.5-2b",
             Self::Qwen4b => "qwen3.5-4b",
+            Self::Qwen3_06b => "qwen3-0.6b",
+            Self::Qwen3_17b => "qwen3-1.7b",
         }
     }
 
@@ -84,6 +96,8 @@ impl LocalLlmPresetId {
         match self {
             Self::Qwen2b => "Qwen3.5-2B-Q4_K_M.gguf",
             Self::Qwen4b => "Qwen3.5-4B-Q4_K_M.gguf",
+            Self::Qwen3_06b => "Qwen3-0.6B-Q4_K_M.gguf",
+            Self::Qwen3_17b => "Qwen3-1.7B-Q4_K_M.gguf",
         }
     }
 
@@ -98,6 +112,16 @@ impl LocalLlmPresetId {
                 "unsloth/Qwen3.5-4B-GGUF",
                 2_740_937_888,
                 "00fe7986ff5f6b463e62455821146049db6f9313603938a70800d1fb69ef11a4",
+            ),
+            Self::Qwen3_06b => (
+                "unsloth/Qwen3-0.6B-GGUF",
+                396_705_472,
+                "ac2d97712095a558e31573f62f466a3f9d93990898b0ec79d7c974c1780d524a",
+            ),
+            Self::Qwen3_17b => (
+                "unsloth/Qwen3-1.7B-GGUF",
+                1_107_409_472,
+                "b139949c5bd74937ad8ed8c8cf3d9ffb1e99c866c823204dc42c0d91fa181897",
             ),
         }
     }
@@ -164,8 +188,13 @@ struct ProcessState {
     exiting: bool,
 }
 
+enum ServerBackend {
+    Child(Child),
+    InProcess(tokio::task::JoinHandle<()>),
+}
+
 struct Server {
-    child: Child,
+    backend: ServerBackend,
     preset: LocalLlmPresetId,
     port: u16,
     ready: bool,
@@ -173,8 +202,15 @@ struct Server {
 
 impl Drop for Server {
     fn drop(&mut self) {
-        if self.child.kill().is_ok() {
-            let _ = self.child.wait();
+        match &mut self.backend {
+            ServerBackend::Child(child) => {
+                if child.kill().is_ok() {
+                    let _ = child.wait();
+                }
+            }
+            ServerBackend::InProcess(handle) => {
+                handle.abort();
+            }
         }
     }
 }
@@ -188,11 +224,13 @@ impl LocalLlm {
 
     fn status(&self, root: &Path) -> LocalLlmStatus {
         let mut process = self.process.lock().unwrap_or_else(|err| err.into_inner());
-        if process
-            .server
-            .as_mut()
-            .is_some_and(|server| server.ready && matches!(server.child.try_wait(), Ok(Some(_))))
-        {
+        if process.server.as_mut().is_some_and(|server| {
+            server.ready
+                && match &mut server.backend {
+                    ServerBackend::Child(child) => matches!(child.try_wait(), Ok(Some(_))),
+                    ServerBackend::InProcess(handle) => handle.is_finished(),
+                }
+        }) {
             process.server = None;
         }
         let server = process.server.as_ref().filter(|server| server.ready);
@@ -200,7 +238,8 @@ impl LocalLlm {
         let running = server.is_some();
         let cached =
             active_model_id.or_else(|| PRESETS.into_iter().find(|preset| preset.cached(root)));
-        let installed = running || (engine_installed(&root.join("bin")) && cached.is_some());
+        let installed =
+            running || ((IS_MOBILE || engine_installed(&root.join("bin"))) && cached.is_some());
         LocalLlmStatus {
             installed,
             running,
@@ -210,9 +249,11 @@ impl LocalLlm {
             message: if let Some(notice) = PLATFORM_NOTICE {
                 notice
             } else if running {
-                "本地大模型已部署并运行中"
+                "内置本地大模型已就绪并运行中"
             } else if installed {
-                "本地大模型已下载，服务未运行"
+                "本地大模型已下载，点击一键启动"
+            } else if IS_MOBILE {
+                "点击一键下载内置 Qwen3 端侧模型，完全离线可用"
             } else {
                 "点击一键部署，自动下载独立推理引擎与 Qwen3.5 本地大模型"
             },
@@ -277,8 +318,17 @@ async fn deploy(
     if let Some(notice) = PLATFORM_NOTICE {
         return Err(notice.into());
     }
+    let effective_preset = if IS_MOBILE && matches!(preset, LocalLlmPresetId::Qwen2b | LocalLlmPresetId::Qwen4b) {
+        if preset == LocalLlmPresetId::Qwen4b {
+            LocalLlmPresetId::Qwen3_17b
+        } else {
+            LocalLlmPresetId::Qwen3_06b
+        }
+    } else {
+        preset
+    };
     let status = llm.status(root);
-    if status.active_model_id == Some(preset) {
+    if status.active_model_id == Some(effective_preset) {
         return Ok(());
     }
     fs::create_dir_all(root).map_err(|_| "无法创建模型文件夹，请检查存储权限后重试")?;
@@ -288,12 +338,17 @@ async fn deploy(
         .read_timeout(Duration::from_secs(30))
         .build()
         .map_err(|_| "无法准备下载，请重新打开应用后重试")?;
-    if !engine_installed(&root.join("bin")) {
+    let use_inprocess = IS_MOBILE
+        || matches!(
+            effective_preset,
+            LocalLlmPresetId::Qwen3_06b | LocalLlmPresetId::Qwen3_17b
+        );
+    if !use_inprocess && !engine_installed(&root.join("bin")) {
         install_engine(app, &client, root).await?;
     }
-    if !preset.cached(root) {
-        let (repo, size, sha) = preset.download();
-        let file = preset.file();
+    if !effective_preset.cached(root) {
+        let (repo, size, sha) = effective_preset.download();
+        let file = effective_preset.file();
         let channels = [
             (
                 format!("https://www.modelscope.cn/models/{repo}/resolve/master/{file}"),
@@ -313,7 +368,7 @@ async fn deploy(
             &client,
             root,
             "model",
-            " Qwen3.5 模型",
+            if use_inprocess { " Qwen3 端侧模型" } else { " Qwen3.5 模型" },
             channels,
             size,
             sha,
@@ -323,13 +378,46 @@ async fn deploy(
         .map_err(|_| "无法保存模型，请检查磁盘空间和存储权限后重试")?;
     }
 
-    progress(app, "starting", 0.0, 0, 0, "正在启动本地大模型服务");
+    progress(app, "starting", 0.0, 0, 0, "正在加载内置大模型到内存...");
+    if use_inprocess {
+        {
+            let mut process = llm.process.lock().unwrap_or_else(|err| err.into_inner());
+            if process.exiting {
+                return Err("应用正在退出".into());
+            }
+            process.server = None;
+        }
+        let listener = reserve_local_port().map_err(|_| "无法为内置大模型分配本地端口")?;
+        let port = listener
+            .local_addr()
+            .map_err(|_| "无法读取本地端口")?
+            .port();
+        let handle = crate::engines::mobile_llm::spawn_inprocess_server(
+            root.join(effective_preset.file()),
+            effective_preset.id().to_owned(),
+            listener,
+        )
+        .await?;
+        let mut process = llm.process.lock().unwrap_or_else(|err| err.into_inner());
+        if process.exiting {
+            handle.abort();
+            return Err("应用正在退出".into());
+        }
+        process.server = Some(Server {
+            backend: ServerBackend::InProcess(handle),
+            preset: effective_preset,
+            port,
+            ready: true,
+        });
+        return Ok(());
+    }
+
     let health_client = Client::builder()
         .no_proxy()
         .timeout(Duration::from_secs(2))
         .build()
         .map_err(|_| "无法检查本地大模型是否已启动，请重新打开应用后重试")?;
-    start_server(llm, root, preset)?;
+    start_server(llm, root, effective_preset)?;
     if let Err(error) = wait_until_ready(llm, &health_client).await {
         llm.process
             .lock()
@@ -741,7 +829,7 @@ fn start_server(llm: &LocalLlm, root: &Path, preset: LocalLlmPresetId) -> Result
     drop(listener);
     let child = command.spawn().map_err(|_| "无法启动本地大模型，请重试")?;
     process.server = Some(Server {
-        child,
+        backend: ServerBackend::Child(child),
         preset,
         port,
         ready: false,
@@ -769,12 +857,14 @@ async fn wait_until_ready(llm: &LocalLlm, client: &Client) -> Result<(), String>
         {
             let mut process = llm.process.lock().unwrap_or_else(|err| err.into_inner());
             let server = process.server.as_mut().ok_or("本地大模型服务已停止")?;
-            if server
-                .child
-                .try_wait()
-                .map_err(|_| "无法检查本地大模型的运行状态")?
-                .is_some()
-            {
+            let exited = match &mut server.backend {
+                ServerBackend::Child(child) => child
+                    .try_wait()
+                    .map_err(|_| "无法检查本地大模型的运行状态")?
+                    .is_some(),
+                ServerBackend::InProcess(handle) => handle.is_finished(),
+            };
+            if exited {
                 return Err("本地大模型启动时意外退出".into());
             }
             if healthy {

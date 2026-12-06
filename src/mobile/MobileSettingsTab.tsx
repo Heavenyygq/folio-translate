@@ -1,23 +1,38 @@
 import { useEffect, useState } from "react";
 import {
   Check,
+  Cpu,
   Database,
+  Download,
   Eye,
   EyeOff,
   Loader2,
   LogIn,
   LogOut,
   Palette,
+  Square,
   Trash2,
   Wifi,
 } from "lucide-react";
-import type { AppConfig, CacheStats, ProviderHealth, ProviderKind } from "@/types/ipc";
+import type {
+  AppConfig,
+  CacheStats,
+  LocalLlmPresetId,
+  LocalLlmProgressEvent,
+  LocalLlmStatus,
+  ProviderHealth,
+  ProviderKind,
+} from "@/types/ipc";
 import {
   clearTranslationCache,
+  deployLocalLlm,
   disconnectChatgptOAuth,
   getCacheStats,
+  getLocalLlmStatus,
   saveAppConfig,
   startChatgptOAuth,
+  stopLocalLlm,
+  subscribeLocalLlmEvents,
   testProviderConnection,
 } from "@/lib/ipc";
 import type { AppTheme } from "@/lib/theme";
@@ -27,10 +42,31 @@ import { ProviderIcon } from "@/components/ui/ProviderIcon";
 
 const MOBILE_PROVIDERS: { id: ProviderKind; label: string; badge?: string }[] = [
   { id: "free_builtin", label: "免费内置 AI", badge: "免配" },
+  { id: "local_openai", label: "内置本地 LLM", badge: "离线" },
   { id: "chatgpt_oauth", label: "ChatGPT 订阅" },
   { id: "gemini", label: "Gemini API" },
   { id: "openai", label: "OpenAI API" },
   { id: "custom_openai", label: "国内 / 自定义" },
+];
+
+const MOBILE_LOCAL_MODELS: {
+  id: LocalLlmPresetId;
+  label: string;
+  size: string;
+  desc: string;
+}[] = [
+  {
+    id: "qwen3-0.6b",
+    label: "Qwen3 0.6B（极速版）",
+    size: "378 MB",
+    desc: "低内存流畅运行，日常文档与快译秒出",
+  },
+  {
+    id: "qwen3-1.7b",
+    label: "Qwen3 1.7B（高质版）",
+    size: "1.03 GB",
+    desc: "8GB+ 手机推荐，长文双语译文更自然",
+  },
 ];
 
 const MOBILE_PALETTES: { id: AppTheme; label: string; desc: string; swatch: string }[] = [
@@ -76,13 +112,86 @@ export function MobileSettingsTab({
   const [cacheStats, setCacheStats] = useState<CacheStats | null>(null);
   const [clearingCache, setClearingCache] = useState(false);
 
+  // Built-in On-Device Qwen3 GGUF LLM state
+  const [localStatus, setLocalStatus] = useState<LocalLlmStatus | null>(null);
+  const [selectedLocalPreset, setSelectedLocalPreset] = useState<LocalLlmPresetId>("qwen3-0.6b");
+  const [localProgress, setLocalProgress] = useState<LocalLlmProgressEvent | null>(null);
+  const [localBusy, setLocalBusy] = useState(false);
+  const [localError, setLocalError] = useState<string | null>(null);
+
   useEffect(() => {
     setDraft(config);
   }, [config]);
 
   useEffect(() => {
     void getCacheStats().then(setCacheStats).catch(() => {});
+    void getLocalLlmStatus()
+      .then((st) => {
+        setLocalStatus(st);
+        if (st.activeModelId === "qwen3-1.7b" || st.activeModelId === "qwen3-0.6b") {
+          setSelectedLocalPreset(st.activeModelId);
+        }
+      })
+      .catch(() => {});
+    let unlisten: (() => void) | undefined;
+    void subscribeLocalLlmEvents((ev) => {
+      setLocalProgress(ev);
+    }).then((fn) => {
+      unlisten = fn;
+    });
+    return () => unlisten?.();
   }, []);
+
+  async function handleDeployMobileLocalLlm(preset: LocalLlmPresetId) {
+    setLocalBusy(true);
+    setLocalError(null);
+    setLocalProgress({
+      stage: "model",
+      percent: 2,
+      downloadedBytes: 0,
+      totalBytes: 0,
+      message: "正在连接国内/海外镜像通道...",
+    });
+    try {
+      const st = await deployLocalLlm(preset);
+      setLocalStatus(st);
+      setLocalProgress(null);
+      if (st.baseUrl) {
+        const next: AppConfig = {
+          ...draft,
+          activeProvider: "local_openai",
+          credentials: {
+            ...draft.credentials,
+            localBaseUrl: st.baseUrl,
+            localModel: preset,
+          },
+        };
+        const saved = await saveAppConfig(next);
+        setDraft(saved);
+        onConfigSaved(saved);
+      }
+      onToast("内置离线大模型已启动，可断网翻译文档");
+    } catch (err) {
+      setLocalProgress(null);
+      setLocalError(err instanceof Error ? err.message : String(err));
+    } finally {
+      setLocalBusy(false);
+    }
+  }
+
+  async function handleStopMobileLocalLlm() {
+    setLocalBusy(true);
+    setLocalError(null);
+    try {
+      const st = await stopLocalLlm();
+      setLocalStatus(st);
+      onToast("已停止内置模型并释放内存");
+    } catch (err) {
+      setLocalError(err instanceof Error ? err.message : String(err));
+    } finally {
+      setLocalBusy(false);
+    }
+  }
 
   async function handleSave() {
     setSaving(true);
@@ -225,6 +334,138 @@ export function MobileSettingsTab({
           {draft.activeProvider === "free_builtin" && (
             <div className="rounded-2xl bg-[var(--m3-tertiary-container)]/60 p-3.5 text-[13px] leading-relaxed text-[var(--m3-on-tertiary-container)]">
               无需配置 API Key，开箱即用。同时支持手机文档解析与多模态图片识字翻译。
+            </div>
+          )}
+
+          {draft.activeProvider === "local_openai" && (
+            <div className="space-y-3 rounded-2xl bg-[var(--m3-surface-container-lowest)] p-3.5">
+              <div className="flex items-start justify-between gap-2">
+                <div className="flex items-center gap-2">
+                  <Cpu className="h-4.5 w-4.5 text-[var(--m3-primary)]" />
+                  <div>
+                    <div className="text-[14px] font-medium text-[var(--m3-on-surface)]">
+                      手机内置端侧大模型（纯离线）
+                    </div>
+                    <div className="text-[12px] text-[var(--m3-on-surface-variant)]">
+                      {localStatus?.running
+                        ? `运行中 · ${localStatus.activeModelId ?? selectedLocalPreset}`
+                        : "内置 Rust 推理引擎，一键下载 GGUF 即可断网翻译文档"}
+                    </div>
+                  </div>
+                </div>
+                {localStatus?.running && (
+                  <span className="shrink-0 rounded-full bg-[var(--m3-tertiary-container)] px-2 py-0.5 text-[11px] font-semibold text-[var(--m3-on-tertiary-container)]">
+                    运行中
+                  </span>
+                )}
+              </div>
+
+              <div className="space-y-2">
+                {MOBILE_LOCAL_MODELS.map((m) => {
+                  const active = selectedLocalPreset === m.id;
+                  return (
+                    <button
+                      key={m.id}
+                      type="button"
+                      disabled={localBusy}
+                      onClick={() => setSelectedLocalPreset(m.id)}
+                      className={cn(
+                        "flex w-full items-center justify-between rounded-2xl px-3.5 py-2.5 text-left transition-colors cursor-pointer",
+                        active
+                          ? "bg-[var(--m3-secondary-container)] text-[var(--m3-on-secondary-container)]"
+                          : "bg-[var(--m3-surface-container-low)] text-[var(--m3-on-surface)]"
+                      )}
+                    >
+                      <div className="min-w-0 pr-2">
+                        <div className="text-[13.5px] font-medium">{m.label}</div>
+                        <div className="mt-0.5 text-[11.5px] opacity-75">{m.desc}</div>
+                      </div>
+                      <span className="shrink-0 rounded-lg bg-[var(--m3-surface-container-lowest)] px-2 py-1 text-[11.5px] font-semibold text-[var(--m3-on-surface-variant)] tabular-nums">
+                        {m.size}
+                      </span>
+                    </button>
+                  );
+                })}
+              </div>
+
+              {localProgress && (
+                <div className="space-y-1.5 rounded-xl bg-[var(--m3-surface-container-low)] p-3">
+                  <div className="flex items-center justify-between text-[12px] font-medium">
+                    <span className="truncate text-[var(--m3-on-surface)]">
+                      {localProgress.message}
+                    </span>
+                    <span className="shrink-0 text-[var(--m3-primary)] tabular-nums">
+                      {Math.round(localProgress.percent)}%
+                    </span>
+                  </div>
+                  <div className="h-1.5 w-full overflow-hidden rounded-full bg-[var(--m3-surface-container-highest)]">
+                    <div
+                      className="h-full rounded-full bg-[var(--m3-primary)] transition-[width] duration-300"
+                      style={{ width: `${Math.max(4, Math.min(100, localProgress.percent))}%` }}
+                    />
+                  </div>
+                  {localProgress.totalBytes > 0 && (
+                    <div className="text-[11px] text-[var(--m3-on-surface-variant)] tabular-nums">
+                      {formatBytes(localProgress.downloadedBytes)} / {formatBytes(localProgress.totalBytes)}
+                    </div>
+                  )}
+                </div>
+              )}
+
+              {localError && (
+                <div className="rounded-xl bg-[var(--m3-error-container)] px-3 py-2 text-[12px] text-[var(--m3-on-error-container)]">
+                  {localError}
+                </div>
+              )}
+
+              <div className="flex gap-2">
+                <button
+                  type="button"
+                  disabled={localBusy}
+                  onClick={() => void handleDeployMobileLocalLlm(selectedLocalPreset)}
+                  className="flex h-11 flex-1 items-center justify-center gap-1.5 rounded-full bg-[var(--m3-primary)] px-4 text-[13.5px] font-medium text-[var(--m3-on-primary)] disabled:opacity-50 active:opacity-90 cursor-pointer"
+                >
+                  {localBusy ? (
+                    <Loader2 className="h-4 w-4 animate-spin" />
+                  ) : (
+                    <Download className="h-4 w-4" />
+                  )}
+                  {localBusy
+                    ? "部署中..."
+                    : localStatus?.running && localStatus.activeModelId === selectedLocalPreset
+                      ? "重新加载模型"
+                      : "一键下载并启动（国内/海外）"}
+                </button>
+                {localStatus?.running && (
+                  <button
+                    type="button"
+                    disabled={localBusy}
+                    onClick={() => void handleStopMobileLocalLlm()}
+                    className="inline-flex h-11 items-center justify-center gap-1 rounded-full bg-[var(--m3-error-container)] px-4 text-[13px] font-medium text-[var(--m3-on-error-container)] cursor-pointer"
+                  >
+                    <Square className="h-3.5 w-3.5" />
+                    停止
+                  </button>
+                )}
+              </div>
+
+              <div className="border-t border-[var(--m3-outline-variant)]/40 pt-2.5">
+                <div className="mb-1.5 text-[11.5px] text-[var(--m3-on-surface-variant)]">
+                  或填写局域网电脑 Ollama / LM Studio 地址
+                </div>
+                <input
+                  type="text"
+                  value={draft.credentials.localBaseUrl ?? ""}
+                  onChange={(e) =>
+                    setDraft({
+                      ...draft,
+                      credentials: { ...draft.credentials, localBaseUrl: e.target.value },
+                    })
+                  }
+                  placeholder="http://127.0.0.1:18434/v1"
+                  className="h-10 w-full rounded-xl border border-[var(--m3-outline-variant)] bg-[var(--m3-surface-container-low)] px-3 text-[13.5px] text-[var(--m3-on-surface)] focus:border-[var(--m3-primary)] focus:outline-none"
+                />
+              </div>
             </div>
           )}
 
