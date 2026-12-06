@@ -1,6 +1,12 @@
-import { Check, X } from "lucide-react";
+import { Check } from "lucide-react";
 import { LANGUAGES, TARGET_LANGUAGES, cn } from "@/lib/utils";
 
+/**
+ * Strict Material Design 3 Modal Bottom Sheet:
+ * - 28dp top corner radius
+ * - Centered 32dp x 4dp drag handle
+ * - 56dp M3 list items with 16dp horizontal padding
+ */
 export function MobileLanguageSheet({
   open,
   mode,
@@ -19,32 +25,26 @@ export function MobileLanguageSheet({
 
   return (
     <div
-      className="motion-overlay fixed inset-0 z-50 flex items-end bg-black/45 backdrop-blur-[3px]"
+      className="motion-overlay fixed inset-0 z-50 flex items-end bg-black/45"
       role="dialog"
       aria-modal="true"
       aria-label={mode === "source" ? "选择源语言" : "选择目标语言"}
       onClick={onClose}
     >
       <div
-        className="acrylic-modal motion-sheet safe-bottom flex max-h-[75dvh] w-full flex-col overflow-hidden rounded-t-[26px] border-t border-rule"
+        className="motion-sheet m3-sheet-shadow m3-safe-bottom flex max-h-[76dvh] w-full flex-col overflow-hidden rounded-t-[28px] bg-[var(--m3-surface-container-low)] text-[var(--m3-on-surface)]"
         onClick={(e) => e.stopPropagation()}
       >
-        <div className="mx-auto mt-2.5 h-1 w-10 rounded-full bg-rule-strong/60" />
-        <div className="flex items-center justify-between border-b border-rule px-5 py-3.5">
-          <span className="text-[16px] font-bold text-ink">
-            {mode === "source" ? "选择源语言" : "选择目标语言"}
-          </span>
-          <button
-            type="button"
-            onClick={onClose}
-            aria-label="关闭"
-            className="flex h-9 w-9 items-center justify-center rounded-full bg-sheet/80 text-ink-secondary active:scale-90 cursor-pointer"
-          >
-            <X className="h-4.5 w-4.5" strokeWidth={2} />
-          </button>
+        {/* M3 32dp x 4dp Drag Handle */}
+        <div className="flex justify-center pt-4 pb-3">
+          <span className="h-1 w-8 rounded-full bg-[var(--m3-outline)]/40" />
         </div>
 
-        <div className="flex-1 divide-y divide-rule/60 overflow-y-auto px-3 py-2">
+        <div className="px-6 pb-3 text-[18px] font-medium text-[var(--m3-on-surface)]">
+          {mode === "source" ? "选择源语言" : "选择目标语言"}
+        </div>
+
+        <div className="flex-1 overflow-y-auto px-3 pb-4">
           {list.map((lang) => {
             const active = selectedCode === lang.code;
             return (
@@ -56,12 +56,14 @@ export function MobileLanguageSheet({
                   onClose();
                 }}
                 className={cn(
-                  "flex min-h-[50px] w-full items-center justify-between rounded-xl px-4 text-left text-[15.5px] transition-colors active:scale-[0.99] cursor-pointer",
-                  active ? "bg-lapis-tonal/80 font-bold text-lapis" : "font-medium text-ink"
+                  "flex h-14 w-full items-center justify-between rounded-2xl px-4 text-left text-[15px] transition-colors cursor-pointer",
+                  active
+                    ? "bg-[var(--m3-secondary-container)] font-semibold text-[var(--m3-on-secondary-container)]"
+                    : "font-normal text-[var(--m3-on-surface)] active:bg-[var(--m3-surface-container-high)]"
                 )}
               >
                 <span>{lang.label}</span>
-                {active && <Check className="h-4.5 w-4.5 text-lapis" strokeWidth={2.5} />}
+                {active && <Check className="h-5 w-5" strokeWidth={2.2} />}
               </button>
             );
           })}

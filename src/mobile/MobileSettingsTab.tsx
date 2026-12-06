@@ -7,7 +7,7 @@ import {
   Loader2,
   LogIn,
   LogOut,
-  Sparkles,
+  Palette,
   Trash2,
   Wifi,
 } from "lucide-react";
@@ -20,12 +20,8 @@ import {
   startChatgptOAuth,
   testProviderConnection,
 } from "@/lib/ipc";
-import { THEME_OPTIONS, type AppTheme } from "@/lib/theme";
-import {
-  FONT_PRESETS,
-  GLASS_OPACITY_LEVELS,
-  type AppearanceSettings,
-} from "@/lib/appearance";
+import type { AppTheme } from "@/lib/theme";
+import { FONT_PRESETS, type AppearanceSettings } from "@/lib/appearance";
 import { cn, formatBytes } from "@/lib/utils";
 import { ProviderIcon } from "@/components/ui/ProviderIcon";
 
@@ -35,6 +31,13 @@ const MOBILE_PROVIDERS: { id: ProviderKind; label: string; badge?: string }[] = 
   { id: "gemini", label: "Gemini API" },
   { id: "openai", label: "OpenAI API" },
   { id: "custom_openai", label: "国内 / 自定义" },
+];
+
+const MOBILE_PALETTES: { id: AppTheme; label: string; desc: string; swatch: string }[] = [
+  { id: "liquid-glass", label: "晴空蓝（M3 标准）", desc: "Google Material 浅色蓝调", swatch: "#0b57d0" },
+  { id: "parchment", label: "暖纸米（护眼）", desc: "温暖纸感浅色调", swatch: "#9c4128" },
+  { id: "dark-glass", label: "深邃暗黑（夜间）", desc: "Material 3 纯净暗色模式", swatch: "#111318" },
+  { id: "retro-hifi", label: "冷石绿（极简）", desc: "柔和莫兰迪灰绿色调", swatch: "#1f6b53" },
 ];
 
 const CUSTOM_PRESETS = [
@@ -135,10 +138,7 @@ export function MobileSettingsTab({
       await disconnectChatgptOAuth();
       const next: AppConfig = {
         ...draft,
-        chatgptOAuth: {
-          connected: false,
-          statusMessage: "已退出登录",
-        },
+        chatgptOAuth: { connected: false, statusMessage: "已退出登录" },
       };
       setDraft(next);
       onConfigSaved(next);
@@ -160,35 +160,38 @@ export function MobileSettingsTab({
   }
 
   return (
-    <div className="flex h-full flex-col overflow-hidden">
-      <header className="safe-top flex shrink-0 items-center justify-between px-4 pt-3 pb-2">
-        <span className="font-editorial text-[22px] font-bold tracking-[-0.02em] text-ink">
-          我的与设置
-        </span>
-        <button
-          type="button"
-          disabled={saving}
-          onClick={() => void handleSave()}
-          className="btn-3d-brand inline-flex h-9 items-center gap-1.5 rounded-full px-4 text-[13px] font-bold text-white active:scale-95 cursor-pointer"
-        >
-          {saving ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Check className="h-3.5 w-3.5" />}
-          保存
-        </button>
+    <div className="flex h-full flex-col bg-[var(--m3-surface)]">
+      {/* M3 Top App Bar (64dp + safe inset) */}
+      <header className="m3-safe-top shrink-0 bg-[var(--m3-surface)]">
+        <div className="flex h-16 items-center justify-between px-4">
+          <span className="text-[22px] leading-7 font-medium tracking-[-0.01em] text-[var(--m3-on-surface)]">
+            设置
+          </span>
+          <button
+            type="button"
+            disabled={saving}
+            onClick={() => void handleSave()}
+            className="inline-flex h-10 items-center gap-1.5 rounded-full bg-[var(--m3-primary)] px-4 text-[13.5px] font-medium text-[var(--m3-on-primary)] active:opacity-90 cursor-pointer"
+          >
+            {saving ? <Loader2 className="h-4 w-4 animate-spin" /> : <Check className="h-4 w-4" />}
+            保存
+          </button>
+        </div>
       </header>
 
-      <div className="flex-1 space-y-4 overflow-y-auto px-4 pt-1 pb-8">
+      <div className="flex-1 space-y-5 overflow-y-auto px-4 pt-1 pb-8">
         {/* SECTION 1: AI ENGINE & MODEL */}
-        <section className="mica-sheet space-y-3.5 rounded-[22px] border border-rule p-4">
+        <section className="space-y-3 rounded-[24px] bg-[var(--m3-surface-container-low)] p-4">
           <div className="flex items-center justify-between">
-            <span className="text-[15px] font-bold text-ink">翻译引擎与模型</span>
+            <span className="text-[15px] font-medium text-[var(--m3-on-surface)]">翻译引擎与模型</span>
             <button
               type="button"
               disabled={testing}
               onClick={() => void handleTest()}
-              className="inline-flex h-8 items-center gap-1 rounded-full border border-rule bg-sheet px-3 text-[12px] font-semibold text-lapis active:scale-95 cursor-pointer"
+              className="inline-flex h-8 items-center gap-1 rounded-full bg-[var(--m3-secondary-container)] px-3 text-[12px] font-medium text-[var(--m3-on-secondary-container)] cursor-pointer"
             >
               {testing ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Wifi className="h-3.5 w-3.5" />}
-              测速连接
+              测试连接
             </button>
           </div>
 
@@ -201,16 +204,16 @@ export function MobileSettingsTab({
                   type="button"
                   onClick={() => setDraft({ ...draft, activeProvider: p.id })}
                   className={cn(
-                    "flex min-h-[46px] items-center gap-2 rounded-2xl border px-3 py-2 text-left text-[13px] font-semibold transition-colors cursor-pointer",
+                    "flex min-h-[48px] items-center gap-2 rounded-2xl px-3 py-2 text-left text-[13px] font-medium transition-colors cursor-pointer",
                     active
-                      ? "border-lapis bg-lapis-tonal/80 text-lapis"
-                      : "border-rule bg-sheet/75 text-ink"
+                      ? "bg-[var(--m3-secondary-container)] text-[var(--m3-on-secondary-container)]"
+                      : "bg-[var(--m3-surface-container-lowest)] text-[var(--m3-on-surface)]"
                   )}
                 >
                   <ProviderIcon provider={p.id} className="h-4 w-4 shrink-0" />
                   <span className="truncate">{p.label}</span>
                   {p.badge && (
-                    <span className="ml-auto shrink-0 rounded-full bg-verdigris-tint px-1.5 py-0.5 text-[10px] font-bold text-verdigris">
+                    <span className="ml-auto shrink-0 rounded-md bg-[var(--m3-tertiary-container)] px-1.5 py-0.5 text-[10px] font-semibold text-[var(--m3-on-tertiary-container)]">
                       {p.badge}
                     </span>
                   )}
@@ -220,20 +223,20 @@ export function MobileSettingsTab({
           </div>
 
           {draft.activeProvider === "free_builtin" && (
-            <div className="rounded-2xl border border-verdigris-rule bg-verdigris-tint/60 p-3 text-[12.5px] leading-relaxed text-verdigris">
-              无需 API Key，开箱即用。同时支持手机拍照/相册多模态识图翻译。
+            <div className="rounded-2xl bg-[var(--m3-tertiary-container)]/60 p-3.5 text-[13px] leading-relaxed text-[var(--m3-on-tertiary-container)]">
+              无需配置 API Key，开箱即用。同时支持手机文档解析与多模态图片识字翻译。
             </div>
           )}
 
           {draft.activeProvider === "chatgpt_oauth" && (
-            <div className="space-y-3 rounded-2xl border border-rule bg-sheet/70 p-3.5">
+            <div className="space-y-3 rounded-2xl bg-[var(--m3-surface-container-lowest)] p-3.5">
               <div className="flex items-center justify-between gap-2">
                 <div className="min-w-0">
-                  <div className="text-[13.5px] font-bold text-ink">ChatGPT 订阅账号</div>
-                  <div className="truncate text-[12px] text-ink-muted">
+                  <div className="text-[14px] font-medium text-[var(--m3-on-surface)]">ChatGPT 订阅账号</div>
+                  <div className="truncate text-[12px] text-[var(--m3-on-surface-variant)]">
                     {draft.chatgptOAuth.connected
                       ? draft.chatgptOAuth.accountEmail ?? "已连接"
-                      : "复用 ChatGPT 订阅额度"}
+                      : "直接复用个人订阅额度"}
                   </div>
                 </div>
                 {draft.chatgptOAuth.connected ? (
@@ -241,7 +244,7 @@ export function MobileSettingsTab({
                     type="button"
                     disabled={oauthBusy}
                     onClick={() => void handleChatgptLogout()}
-                    className="inline-flex h-9 items-center gap-1 rounded-full border border-rule px-3 text-[12.5px] font-semibold text-ink cursor-pointer"
+                    className="inline-flex h-9 items-center gap-1 rounded-full border border-[var(--m3-outline)] px-3.5 text-[12.5px] font-medium cursor-pointer"
                   >
                     <LogOut className="h-3.5 w-3.5" />
                     退出
@@ -251,10 +254,10 @@ export function MobileSettingsTab({
                     type="button"
                     disabled={oauthBusy}
                     onClick={() => void handleChatgptLogin()}
-                    className="inline-flex h-9 items-center gap-1 rounded-full bg-lapis px-3.5 text-[12.5px] font-bold text-white cursor-pointer"
+                    className="inline-flex h-9 items-center gap-1 rounded-full bg-[var(--m3-primary)] px-4 text-[12.5px] font-medium text-[var(--m3-on-primary)] cursor-pointer"
                   >
                     {oauthBusy ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <LogIn className="h-3.5 w-3.5" />}
-                    一键登录
+                    登录
                   </button>
                 )}
               </div>
@@ -267,10 +270,10 @@ export function MobileSettingsTab({
                       setDraft({ ...draft, credentials: { ...draft.credentials, chatgptModel: m } })
                     }
                     className={cn(
-                      "rounded-full border px-3 py-1 text-[12px] font-semibold cursor-pointer",
+                      "rounded-lg px-3 py-1.5 text-[12px] font-medium cursor-pointer",
                       draft.credentials.chatgptModel === m
-                        ? "border-lapis bg-lapis-tonal text-lapis"
-                        : "border-rule bg-sheet text-ink-secondary"
+                        ? "bg-[var(--m3-secondary-container)] text-[var(--m3-on-secondary-container)]"
+                        : "border border-[var(--m3-outline-variant)] text-[var(--m3-on-surface-variant)]"
                     )}
                   >
                     {m}
@@ -292,15 +295,15 @@ export function MobileSettingsTab({
                       credentials: { ...draft.credentials, geminiApiKey: e.target.value },
                     })
                   }
-                  placeholder="粘贴 Gemini API Key (AIza...)"
-                  className="h-11 w-full rounded-xl border border-rule bg-sheet px-3.5 pr-11 text-[15px] text-ink focus:border-lapis focus:outline-none"
+                  placeholder="Gemini API Key (AIza...)"
+                  className="h-12 w-full rounded-xl border border-[var(--m3-outline-variant)] bg-[var(--m3-surface-container-lowest)] px-3.5 pr-11 text-[15px] text-[var(--m3-on-surface)] focus:border-[var(--m3-primary)] focus:outline-none"
                 />
                 <button
                   type="button"
                   onClick={() => setShowKey((v) => !v)}
-                  className="absolute right-2 top-1/2 -translate-y-1/2 p-1.5 text-ink-muted cursor-pointer"
+                  className="absolute right-2 top-1/2 -translate-y-1/2 p-2 text-[var(--m3-on-surface-variant)] cursor-pointer"
                 >
-                  {showKey ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
+                  {showKey ? <EyeOff className="h-4.5 w-4.5" /> : <Eye className="h-4.5 w-4.5" />}
                 </button>
               </div>
               <div className="flex flex-wrap gap-1.5">
@@ -312,10 +315,10 @@ export function MobileSettingsTab({
                       setDraft({ ...draft, credentials: { ...draft.credentials, geminiModel: m } })
                     }
                     className={cn(
-                      "rounded-full border px-3 py-1 text-[12px] font-semibold cursor-pointer",
+                      "rounded-lg px-3 py-1.5 text-[12px] font-medium cursor-pointer",
                       draft.credentials.geminiModel === m
-                        ? "border-lapis bg-lapis-tonal text-lapis"
-                        : "border-rule bg-sheet text-ink-secondary"
+                        ? "bg-[var(--m3-secondary-container)] text-[var(--m3-on-secondary-container)]"
+                        : "border border-[var(--m3-outline-variant)] text-[var(--m3-on-surface-variant)]"
                     )}
                   >
                     {m}
@@ -337,15 +340,15 @@ export function MobileSettingsTab({
                       credentials: { ...draft.credentials, openaiApiKey: e.target.value },
                     })
                   }
-                  placeholder="粘贴 OpenAI API Key (sk-...)"
-                  className="h-11 w-full rounded-xl border border-rule bg-sheet px-3.5 pr-11 text-[15px] text-ink focus:border-lapis focus:outline-none"
+                  placeholder="OpenAI API Key (sk-...)"
+                  className="h-12 w-full rounded-xl border border-[var(--m3-outline-variant)] bg-[var(--m3-surface-container-lowest)] px-3.5 pr-11 text-[15px] text-[var(--m3-on-surface)] focus:border-[var(--m3-primary)] focus:outline-none"
                 />
                 <button
                   type="button"
                   onClick={() => setShowKey((v) => !v)}
-                  className="absolute right-2 top-1/2 -translate-y-1/2 p-1.5 text-ink-muted cursor-pointer"
+                  className="absolute right-2 top-1/2 -translate-y-1/2 p-2 text-[var(--m3-on-surface-variant)] cursor-pointer"
                 >
-                  {showKey ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
+                  {showKey ? <EyeOff className="h-4.5 w-4.5" /> : <Eye className="h-4.5 w-4.5" />}
                 </button>
               </div>
               <div className="flex flex-wrap gap-1.5">
@@ -357,10 +360,10 @@ export function MobileSettingsTab({
                       setDraft({ ...draft, credentials: { ...draft.credentials, openaiModel: m } })
                     }
                     className={cn(
-                      "rounded-full border px-3 py-1 text-[12px] font-semibold cursor-pointer",
+                      "rounded-lg px-3 py-1.5 text-[12px] font-medium cursor-pointer",
                       draft.credentials.openaiModel === m
-                        ? "border-lapis bg-lapis-tonal text-lapis"
-                        : "border-rule bg-sheet text-ink-secondary"
+                        ? "bg-[var(--m3-secondary-container)] text-[var(--m3-on-secondary-container)]"
+                        : "border border-[var(--m3-outline-variant)] text-[var(--m3-on-surface-variant)]"
                     )}
                   >
                     {m}
@@ -388,7 +391,7 @@ export function MobileSettingsTab({
                         },
                       })
                     }
-                    className="shrink-0 rounded-full border border-rule bg-sheet px-3 py-1.5 text-[12px] font-semibold text-ink-secondary active:scale-95 cursor-pointer"
+                    className="shrink-0 rounded-lg border border-[var(--m3-outline-variant)] bg-[var(--m3-surface-container-lowest)] px-3 py-1.5 text-[12px] font-medium text-[var(--m3-on-surface)] cursor-pointer"
                   >
                     {p.label}
                   </button>
@@ -403,8 +406,8 @@ export function MobileSettingsTab({
                     credentials: { ...draft.credentials, customBaseUrl: e.target.value },
                   })
                 }
-                placeholder="Base URL (如 https://api.deepseek.com/v1)"
-                className="h-11 w-full rounded-xl border border-rule bg-sheet px-3.5 text-[14.5px] text-ink focus:border-lapis focus:outline-none"
+                placeholder="Base URL"
+                className="h-12 w-full rounded-xl border border-[var(--m3-outline-variant)] bg-[var(--m3-surface-container-lowest)] px-3.5 text-[14.5px] text-[var(--m3-on-surface)] focus:border-[var(--m3-primary)] focus:outline-none"
               />
               <input
                 type={showKey ? "text" : "password"}
@@ -416,7 +419,7 @@ export function MobileSettingsTab({
                   })
                 }
                 placeholder="API Key"
-                className="h-11 w-full rounded-xl border border-rule bg-sheet px-3.5 text-[14.5px] text-ink focus:border-lapis focus:outline-none"
+                className="h-12 w-full rounded-xl border border-[var(--m3-outline-variant)] bg-[var(--m3-surface-container-lowest)] px-3.5 text-[14.5px] text-[var(--m3-on-surface)] focus:border-[var(--m3-primary)] focus:outline-none"
               />
               <input
                 type="text"
@@ -428,7 +431,7 @@ export function MobileSettingsTab({
                   })
                 }
                 placeholder="模型名称 (如 qwen4-max / deepseek-v4-pro)"
-                className="h-11 w-full rounded-xl border border-rule bg-sheet px-3.5 text-[14.5px] text-ink focus:border-lapis focus:outline-none"
+                className="h-12 w-full rounded-xl border border-[var(--m3-outline-variant)] bg-[var(--m3-surface-container-lowest)] px-3.5 text-[14.5px] text-[var(--m3-on-surface)] focus:border-[var(--m3-primary)] focus:outline-none"
               />
             </div>
           )}
@@ -436,10 +439,10 @@ export function MobileSettingsTab({
           {health && (
             <div
               className={cn(
-                "rounded-xl border px-3.5 py-2.5 text-[12.5px] font-medium",
+                "rounded-xl px-3.5 py-2.5 text-[13px] font-medium",
                 health.ok
-                  ? "border-verdigris-rule bg-verdigris-tint text-verdigris"
-                  : "border-vermilion-rule bg-vermilion-tint text-vermilion"
+                  ? "bg-[var(--m3-tertiary-container)] text-[var(--m3-on-tertiary-container)]"
+                  : "bg-[var(--m3-error-container)] text-[var(--m3-on-error-container)]"
               )}
             >
               {health.ok
@@ -449,61 +452,47 @@ export function MobileSettingsTab({
           )}
         </section>
 
-        {/* SECTION 2: THEME & APPEARANCE */}
-        <section className="mica-sheet space-y-3.5 rounded-[22px] border border-rule p-4">
-          <div className="flex items-center gap-2 text-[15px] font-bold text-ink">
-            <Sparkles className="h-4 w-4 text-lapis" />
-            主题与质感
+        {/* SECTION 2: MATERIAL YOU COLOR THEME & FONT */}
+        <section className="space-y-3.5 rounded-[24px] bg-[var(--m3-surface-container-low)] p-4">
+          <div className="flex items-center gap-2 text-[15px] font-medium text-[var(--m3-on-surface)]">
+            <Palette className="h-4.5 w-4.5 text-[var(--m3-primary)]" />
+            Material You 配色与字体
           </div>
 
-          <div className="grid grid-cols-2 gap-2">
-            {THEME_OPTIONS.map((opt) => {
-              const active = theme === opt.id;
+          <div className="grid grid-cols-2 gap-2.5">
+            {MOBILE_PALETTES.map((opt) => {
+              const active =
+                theme === opt.id || (opt.id === "parchment" && theme === "retro-poster");
               return (
                 <button
                   key={opt.id}
                   type="button"
                   onClick={() => onThemeChange(opt.id)}
                   className={cn(
-                    "flex flex-col items-start rounded-2xl border p-3 text-left transition-colors cursor-pointer",
-                    active ? "border-lapis bg-lapis-tonal/80" : "border-rule bg-sheet/75"
+                    "flex flex-col items-start rounded-2xl p-3 text-left transition-colors cursor-pointer",
+                    active
+                      ? "bg-[var(--m3-secondary-container)] text-[var(--m3-on-secondary-container)]"
+                      : "bg-[var(--m3-surface-container-lowest)] text-[var(--m3-on-surface)]"
                   )}
                 >
                   <div className="flex w-full items-center justify-between">
-                    <span className={cn("text-[13.5px] font-bold", active ? "text-lapis" : "text-ink")}>
-                      {opt.shortLabel}
-                    </span>
-                    {active && <Check className="h-4 w-4 text-lapis" strokeWidth={2.5} />}
+                    <span
+                      className="h-4 w-4 rounded-full border border-black/15"
+                      style={{ backgroundColor: opt.swatch }}
+                    />
+                    {active && <Check className="h-4 w-4" />}
                   </div>
-                  <span className="mt-0.5 line-clamp-1 text-[11px] text-ink-muted">{opt.desc}</span>
+                  <span className="mt-2 text-[13.5px] font-medium">{opt.label}</span>
+                  <span className="mt-0.5 line-clamp-1 text-[11px] opacity-75">{opt.desc}</span>
                 </button>
               );
             })}
           </div>
 
           <div>
-            <div className="mb-2 text-[13px] font-semibold text-ink-secondary">背景玻璃通透度</div>
-            <div className="grid grid-cols-5 gap-1.5">
-              {GLASS_OPACITY_LEVELS.map((step) => (
-                <button
-                  key={step.level}
-                  type="button"
-                  onClick={() => onAppearanceChange({ ...appearance, glassLevel: step.level })}
-                  className={cn(
-                    "rounded-xl border py-2 text-[12px] font-semibold cursor-pointer",
-                    appearance.glassLevel === step.level
-                      ? "border-lapis bg-lapis-tonal text-lapis"
-                      : "border-rule bg-sheet/75 text-ink-secondary"
-                  )}
-                >
-                  {step.shortLabel}
-                </button>
-              ))}
+            <div className="mb-2 text-[13px] font-medium text-[var(--m3-on-surface-variant)]">
+              阅读字体
             </div>
-          </div>
-
-          <div>
-            <div className="mb-2 text-[13px] font-semibold text-ink-secondary">阅读字体</div>
             <div className="no-scrollbar flex gap-2 overflow-x-auto pb-0.5">
               {FONT_PRESETS.map((fp) => (
                 <button
@@ -511,10 +500,10 @@ export function MobileSettingsTab({
                   type="button"
                   onClick={() => onAppearanceChange({ ...appearance, fontPreset: fp.id })}
                   className={cn(
-                    "shrink-0 rounded-full border px-3.5 py-1.5 text-[12.5px] font-semibold cursor-pointer",
+                    "shrink-0 rounded-lg px-3.5 py-1.5 text-[12.5px] font-medium cursor-pointer",
                     (appearance.fontPreset ?? "rounded") === fp.id
-                      ? "border-lapis bg-lapis-tonal text-lapis"
-                      : "border-rule bg-sheet/75 text-ink-secondary"
+                      ? "bg-[var(--m3-secondary-container)] text-[var(--m3-on-secondary-container)]"
+                      : "border border-[var(--m3-outline-variant)] text-[var(--m3-on-surface-variant)]"
                   )}
                 >
                   {fp.label}
@@ -525,16 +514,18 @@ export function MobileSettingsTab({
         </section>
 
         {/* SECTION 3: LOCAL CACHE */}
-        <section className="mica-sheet rounded-[22px] border border-rule p-4">
+        <section className="rounded-[24px] bg-[var(--m3-surface-container-low)] p-4">
           <div className="flex items-center justify-between gap-3">
-            <div className="flex items-center gap-2.5">
-              <Database className="h-4.5 w-4.5 text-verdigris" />
+            <div className="flex items-center gap-3">
+              <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-[var(--m3-tertiary-container)] text-[var(--m3-on-tertiary-container)]">
+                <Database className="h-5 w-5" />
+              </span>
               <div>
-                <div className="text-[14.5px] font-bold text-ink">本地译文缓存</div>
-                <div className="text-[12px] text-ink-muted tabular-nums">
+                <div className="text-[14.5px] font-medium text-[var(--m3-on-surface)]">本地译文缓存</div>
+                <div className="text-[12px] text-[var(--m3-on-surface-variant)] tabular-nums">
                   {cacheStats
                     ? `${cacheStats.entryCount} 条 · ${formatBytes(cacheStats.dbSizeBytes)} · 命中 ${cacheStats.totalHits} 次`
-                    : "自动复用历史译文，省时省额度"}
+                    : "断点续传与秒开复用"}
                 </div>
               </div>
             </div>
@@ -542,7 +533,7 @@ export function MobileSettingsTab({
               type="button"
               disabled={clearingCache}
               onClick={() => void handleClearCache()}
-              className="inline-flex h-9 items-center gap-1 rounded-full border border-vermilion-rule bg-vermilion-tint px-3 text-[12px] font-semibold text-vermilion cursor-pointer"
+              className="inline-flex h-9 items-center gap-1 rounded-full bg-[var(--m3-error-container)] px-3.5 text-[12.5px] font-medium text-[var(--m3-on-error-container)] cursor-pointer"
             >
               <Trash2 className="h-3.5 w-3.5" />
               清空

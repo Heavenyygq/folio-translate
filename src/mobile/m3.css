@@ -1,0 +1,170 @@
+/* ==========================================================================
+   Google Material Design 3 (M3) Mobile Design System — Folio Translate
+   Strict Edge-to-Edge (Android 15/16 + iOS) & Compact Window Size Class (<600dp)
+   Completely decoupled from desktop retro-poster / glass !important overrides.
+   ========================================================================== */
+
+:root {
+  /* Default Material You (Google Sapphire Baseline — Light) */
+  --m3-surface: #f8f9fc;
+  --m3-surface-container-lowest: #ffffff;
+  --m3-surface-container-low: #f2f4f9;
+  --m3-surface-container: #eceff6;
+  --m3-surface-container-high: #e5e9f2;
+  --m3-surface-container-highest: #dfe3ed;
+
+  --m3-on-surface: #1a1c20;
+  --m3-on-surface-variant: #44474f;
+
+  --m3-primary: #0b57d0;
+  --m3-on-primary: #ffffff;
+  --m3-primary-container: #d3e3fd;
+  --m3-on-primary-container: #041e49;
+
+  --m3-secondary: #4c5d78;
+  --m3-secondary-container: #d6e3ff;
+  --m3-on-secondary-container: #0b1c36;
+
+  --m3-tertiary: #146c2e;
+  --m3-tertiary-container: #c4eed0;
+  --m3-on-tertiary-container: #072711;
+
+  --m3-warm-container: #ffedd5;
+  --m3-on-warm-container: #7c2d12;
+
+  --m3-error: #b3261e;
+  --m3-error-container: #f9dedc;
+  --m3-on-error-container: #410e0b;
+
+  --m3-outline: #74777f;
+  --m3-outline-variant: #c4c6d0;
+}
+
+/* Warm Material You Paper Palette (when user selects parchment / retro-poster) */
+:root[data-mobile="true"][data-theme="parchment"],
+:root[data-mobile="true"][data-theme="retro-poster"] {
+  --m3-surface: #fbf8f3;
+  --m3-surface-container-lowest: #ffffff;
+  --m3-surface-container-low: #f5f0e8;
+  --m3-surface-container: #efe8dd;
+  --m3-surface-container-high: #e8e0d2;
+  --m3-surface-container-highest: #e1d8c8;
+
+  --m3-on-surface: #1f1b16;
+  --m3-on-surface-variant: #4f4539;
+
+  --m3-primary: #9c4128;
+  --m3-on-primary: #ffffff;
+  --m3-primary-container: #ffdbd1;
+  --m3-on-primary-container: #3a0b01;
+
+  --m3-secondary: #536076;
+  --m3-secondary-container: #d8e3f8;
+  --m3-on-secondary-container: #111c2d;
+
+  --m3-outline: #817567;
+  --m3-outline-variant: #d2c5b4;
+}
+
+/* Material You Dark Mode (when user selects dark-glass) */
+:root[data-mobile="true"][data-theme="dark-glass"] {
+  --m3-surface: #111318;
+  --m3-surface-container-lowest: #0c0e13;
+  --m3-surface-container-low: #191c22;
+  --m3-surface-container: #1e2128;
+  --m3-surface-container-high: #282b33;
+  --m3-surface-container-highest: #33363f;
+
+  --m3-on-surface: #e2e2e9;
+  --m3-on-surface-variant: #c4c6d0;
+
+  --m3-primary: #a8c7fa;
+  --m3-on-primary: #062e6f;
+  --m3-primary-container: #0842a0;
+  --m3-on-primary-container: #d3e3fd;
+
+  --m3-secondary: #bec6dc;
+  --m3-secondary-container: #3a465c;
+  --m3-on-secondary-container: #dae2f9;
+
+  --m3-tertiary: #6dd58c;
+  --m3-tertiary-container: #0f5223;
+  --m3-on-tertiary-container: #c4eed0;
+
+  --m3-warm-container: #4a2912;
+  --m3-on-warm-container: #ffdbbd;
+
+  --m3-error: #f2b8b5;
+  --m3-error-container: #8c1d18;
+  --m3-on-error-container: #f9dedc;
+
+  --m3-outline: #8e9099;
+  --m3-outline-variant: #44474f;
+}
+
+/* Neutral Cool Stone Palette (when user selects retro-hifi) */
+:root[data-mobile="true"][data-theme="retro-hifi"] {
+  --m3-surface: #f5f5f2;
+  --m3-surface-container-lowest: #ffffff;
+  --m3-surface-container-low: #efefe9;
+  --m3-surface-container: #e8e8e1;
+  --m3-surface-container-high: #e1e1d9;
+  --m3-surface-container-highest: #dadad0;
+
+  --m3-on-surface: #1b1c18;
+  --m3-on-surface-variant: #46483e;
+
+  --m3-primary: #1f6b53;
+  --m3-on-primary: #ffffff;
+  --m3-primary-container: #b5f0d8;
+  --m3-on-primary-container: #002117;
+
+  --m3-secondary: #4c6358;
+  --m3-secondary-container: #cfe9da;
+  --m3-on-secondary-container: #092017;
+
+  --m3-outline: #76786e;
+  --m3-outline-variant: #c6c7bc;
+}
+
+/* Shield mobile shell from desktop font-size override and desktop brutalist classes */
+:root[data-mobile="true"] {
+  font-size: 16px !important;
+  font-family: "Roboto", "PingFang SC", "Noto Sans SC", -apple-system, BlinkMacSystemFont, sans-serif;
+}
+
+:root[data-mobile="true"] body {
+  background: var(--m3-surface);
+  color: var(--m3-on-surface);
+  font-size: 16px;
+  line-height: 1.5;
+  overflow: hidden;
+}
+
+/* Guaranteed Edge-to-Edge Safe Area Insets (outside @layer base so utilities never clobber) */
+.m3-safe-top {
+  padding-top: max(var(--safe-top, 0px), env(safe-area-inset-top, 0px));
+}
+
+.m3-safe-bottom {
+  padding-bottom: max(var(--safe-bottom, 0px), env(safe-area-inset-bottom, 0px));
+}
+
+.m3-fab-shadow {
+  box-shadow:
+    0 1px 3px rgba(0, 0, 0, 0.14),
+    0 4px 12px rgba(0, 0, 0, 0.12);
+}
+
+.m3-sheet-shadow {
+  box-shadow: 0 -4px 28px rgba(0, 0, 0, 0.18);
+}
+
+/* M3 Reader Overrides inside mobile so BilingualSpreadView matches Material You cleanly */
+:root[data-mobile="true"] .mica-sheet {
+  background: var(--m3-surface-container-lowest) !important;
+  border: 1px solid var(--m3-outline-variant) !important;
+  border-radius: 16px !important;
+  box-shadow: none !important;
+  backdrop-filter: none !important;
+}

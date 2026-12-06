@@ -181,7 +181,7 @@ export function MobileConversationMode({
       role="dialog"
       aria-modal="true"
       aria-label="面对面双语对话"
-      className="fixed inset-0 z-50 flex flex-col bg-vellum text-ink safe-top safe-bottom"
+      className="m3-safe-top m3-safe-bottom fixed inset-0 z-50 flex flex-col bg-[var(--m3-surface)] text-[var(--m3-on-surface)]"
     >
       {/* Top Half: Rotated 180° for the other person */}
       <section className="flex flex-1 rotate-180 flex-col justify-between bg-lapis-tint/35 p-4">

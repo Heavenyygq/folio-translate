@@ -3,7 +3,6 @@ import {
   ArrowLeftRight,
   Camera,
   Check,
-  ChevronDown,
   ClipboardPaste,
   Copy,
   Image as ImageIcon,
@@ -24,8 +23,6 @@ import type { AppConfig, TextTranslateResponse } from "@/types/ipc";
 import type { TextHistoryEntry } from "@/lib/history";
 import { translateImageBytes, translateText } from "@/lib/ipc";
 import { cn, getLanguageLabel, getProviderLabel } from "@/lib/utils";
-import type { AppTheme } from "@/lib/theme";
-import { ThemeFolioMark } from "@/components/ui/RetroGraphics";
 import { ProviderIcon } from "@/components/ui/ProviderIcon";
 import { MobileLanguageSheet } from "@/mobile/MobileLanguageSheet";
 import { MobileConversationMode } from "@/mobile/MobileConversationMode";
@@ -98,13 +95,11 @@ async function compressPhoto(file: File): Promise<{
 
 export function MobileTranslateTab({
   config,
-  theme,
   onOpenSettings,
   onTextTranslated,
   restoreRequest,
 }: {
   config: AppConfig;
-  theme: AppTheme;
   onOpenSettings: () => void;
   onTextTranslated: (payload: {
     sourceText: string;
@@ -335,7 +330,7 @@ export function MobileTranslateTab({
   const providerLabel = getProviderLabel(config.activeProvider, config.credentials.customLabel);
 
   return (
-    <div className="flex h-full flex-col overflow-hidden">
+    <div className="flex h-full flex-col bg-[var(--m3-surface)]">
       <input
         ref={cameraRef}
         type="file"
@@ -352,142 +347,75 @@ export function MobileTranslateTab({
         className="hidden"
       />
 
-      {/* Native Mobile Header */}
-      <header className="safe-top flex shrink-0 items-center justify-between px-4 pt-3 pb-2">
-        <div className="flex items-center gap-2">
-          <ThemeFolioMark theme={theme} className="h-7 w-7" />
-          <span className="font-editorial text-[20px] font-bold tracking-[-0.02em] text-ink">
-            Folio
+      {/* M3 Top App Bar (64dp + safe inset) */}
+      <header className="m3-safe-top shrink-0 bg-[var(--m3-surface)]">
+        <div className="flex h-16 items-center justify-between px-4">
+          <span className="text-[22px] leading-7 font-medium tracking-[-0.01em] text-[var(--m3-on-surface)]">
+            随手快译
           </span>
+          <button
+            type="button"
+            onClick={onOpenSettings}
+            className="inline-flex h-8 max-w-[152px] items-center gap-1.5 rounded-lg border border-[var(--m3-outline-variant)] bg-[var(--m3-surface-container-lowest)] px-2.5 text-[12px] font-medium text-[var(--m3-on-surface)] cursor-pointer"
+          >
+            <ProviderIcon provider={config.activeProvider} className="h-3.5 w-3.5 shrink-0" />
+            <span className="truncate">{providerLabel}</span>
+          </button>
         </div>
-        <button
-          type="button"
-          onClick={onOpenSettings}
-          className="mica-surface inline-flex h-8 max-w-[168px] items-center gap-1.5 rounded-full border px-3 text-[12px] font-semibold text-ink active:scale-95 cursor-pointer"
-        >
-          <ProviderIcon provider={config.activeProvider} className="h-3.5 w-3.5 shrink-0" />
-          <span className="truncate">{providerLabel}</span>
-        </button>
       </header>
 
-      {/* Main Scrollable Content */}
-      <div className="flex-1 space-y-3 overflow-y-auto px-4 pt-1 pb-6">
-        {/* Big Native Language Switcher Bar (opens bottom sheet, no ugly <select>) */}
-        <div className="mica-surface grid grid-cols-[1fr_auto_1fr] items-center gap-1 rounded-[20px] border p-1.5">
+      <div className="flex flex-1 flex-col gap-4 overflow-y-auto px-4 pt-1 pb-6">
+        {/* M3 Language Bar (52dp) */}
+        <div className="grid h-[52px] shrink-0 grid-cols-[1fr_auto_1fr] items-center rounded-full bg-[var(--m3-surface-container-high)] px-1.5">
           <button
             type="button"
             onClick={() => setLangPickerMode("source")}
-            className="flex min-h-[44px] items-center justify-center gap-1.5 rounded-[14px] px-2 text-[15px] font-bold text-ink active:bg-sheet/80 cursor-pointer"
+            className="flex h-10 items-center justify-center rounded-full px-3 text-[14.5px] font-medium text-[var(--m3-on-surface)] cursor-pointer"
           >
-            <span className="h-2 w-2 rounded-full bg-vermilion-solid" />
             <span className="truncate">{getLanguageLabel(sourceLang)}</span>
-            <ChevronDown className="h-3.5 w-3.5 shrink-0 text-ink-muted" />
           </button>
 
           <button
             type="button"
             onClick={handleSwapLang}
             aria-label="互换语言"
-            className="flex h-10 w-10 items-center justify-center rounded-full bg-sheet/85 text-ink-secondary shadow-xs active:scale-90 cursor-pointer"
+            className="flex h-10 w-10 items-center justify-center rounded-full bg-[var(--m3-surface-container-lowest)] text-[var(--m3-on-surface-variant)] active:scale-95 cursor-pointer"
           >
             <ArrowLeftRight
-              className="h-4 w-4 transition-transform duration-300"
+              className="h-4.5 w-4.5 transition-transform duration-300"
               style={{ transform: `rotate(${swapTurns * 180}deg)` }}
-              strokeWidth={2}
             />
           </button>
 
           <button
             type="button"
             onClick={() => setLangPickerMode("target")}
-            className="flex min-h-[44px] items-center justify-center gap-1.5 rounded-[14px] px-2 text-[15px] font-bold text-lapis active:bg-sheet/80 cursor-pointer"
+            className="flex h-10 items-center justify-center rounded-full px-3 text-[14.5px] font-semibold text-[var(--m3-primary)] cursor-pointer"
           >
-            <span className="h-2 w-2 rounded-full bg-lapis" />
             <span className="truncate">{getLanguageLabel(targetLang)}</span>
-            <ChevronDown className="h-3.5 w-3.5 shrink-0 text-lapis/75" />
           </button>
         </div>
 
-        {/* 3 Signature Phone Core Feature Tiles: Camera / Photo / Face-to-Face */}
-        <div className="grid grid-cols-3 gap-2">
-          <button
-            type="button"
-            disabled={loading}
-            onClick={() => cameraRef.current?.click()}
-            className="mica-surface flex min-h-[66px] flex-col items-center justify-center gap-1.5 rounded-[18px] border px-2 py-2.5 text-ink active:scale-[0.97] cursor-pointer"
-          >
-            <span className="flex h-8 w-8 items-center justify-center rounded-full bg-lapis-tint text-lapis">
-              <Camera className="h-4 w-4" strokeWidth={2} />
-            </span>
-            <span className="text-[12.5px] font-bold">拍照翻译</span>
-          </button>
-
-          <button
-            type="button"
-            disabled={loading}
-            onClick={() => galleryRef.current?.click()}
-            className="mica-surface flex min-h-[66px] flex-col items-center justify-center gap-1.5 rounded-[18px] border px-2 py-2.5 text-ink active:scale-[0.97] cursor-pointer"
-          >
-            <span className="flex h-8 w-8 items-center justify-center rounded-full bg-ochre-tint text-ochre">
-              <ImageIcon className="h-4 w-4" strokeWidth={2} />
-            </span>
-            <span className="text-[12.5px] font-bold">相册识图</span>
-          </button>
-
-          <button
-            type="button"
-            onClick={() => setConversationOpen(true)}
-            className="mica-surface flex min-h-[66px] flex-col items-center justify-center gap-1.5 rounded-[18px] border px-2 py-2.5 text-ink active:scale-[0.97] cursor-pointer"
-          >
-            <span className="flex h-8 w-8 items-center justify-center rounded-full bg-verdigris-tint text-verdigris">
-              <MessagesSquare className="h-4 w-4" strokeWidth={2} />
-            </span>
-            <span className="text-[12.5px] font-bold">面对面聊</span>
-          </button>
-        </div>
-
-        {/* Photo Thumbnail Banner */}
-        {photoPreview && (
-          <div className="mica-surface flex items-center justify-between gap-3 rounded-[16px] border border-lapis-rule/60 p-2.5">
-            <div className="flex min-w-0 items-center gap-2.5">
-              <img
-                src={photoPreview}
-                alt="拍照预览"
-                className="h-12 w-12 shrink-0 rounded-xl border border-rule object-cover"
-              />
-              <div className="min-w-0">
-                <div className="text-[13px] font-bold text-ink">已识别图片文字</div>
-                <div className="truncate text-[11.5px] text-ink-muted">可在下方直接修改原文或重译</div>
-              </div>
-            </div>
-            <button
-              type="button"
-              onClick={() => setPhotoPreview(null)}
-              className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-sheet/80 text-ink-muted cursor-pointer"
-            >
-              <X className="h-4 w-4" />
-            </button>
-          </div>
-        )}
-
-        {/* Source Input Card */}
-        <div className="mica-sheet overflow-hidden rounded-[22px] border border-rule">
-          <div className="flex items-center justify-between px-4 pt-3 pb-1">
-            <span className="text-[12.5px] font-bold text-vermilion">
+        {/* Source Input Card (stretches nicely on 20:9 screen) */}
+        <div className="flex min-h-[210px] flex-col rounded-[24px] bg-[var(--m3-surface-container-low)] p-4">
+          <div className="flex items-center justify-between pb-1">
+            <span className="text-[12.5px] font-medium text-[var(--m3-on-surface-variant)]">
               {getLanguageLabel(sourceLang)}
             </span>
-            <div className="flex items-center gap-1">
+            <div className="flex items-center gap-0.5">
               {speechAvailable && (
                 <button
                   type="button"
                   onClick={toggleVoice}
-                  aria-label={listening ? "停止语音输入" : "语音输入"}
+                  aria-label={listening ? "停止语音" : "语音输入"}
                   className={cn(
                     "flex h-9 w-9 items-center justify-center rounded-full cursor-pointer",
-                    listening ? "bg-vermilion-solid text-white" : "text-ink-muted active:bg-linen"
+                    listening
+                      ? "bg-[var(--m3-error)] text-white"
+                      : "text-[var(--m3-on-surface-variant)]"
                   )}
                 >
-                  {listening ? <MicOff className="h-4 w-4" /> : <Mic className="h-4 w-4" />}
+                  {listening ? <MicOff className="h-4.5 w-4.5" /> : <Mic className="h-4.5 w-4.5" />}
                 </button>
               )}
               {sourceText.trim() && (
@@ -495,12 +423,12 @@ export function MobileTranslateTab({
                   type="button"
                   onClick={() => speak("source", sourceText, sourceLang)}
                   aria-label="朗读原文"
-                  className="flex h-9 w-9 items-center justify-center rounded-full text-ink-muted active:bg-linen cursor-pointer"
+                  className="flex h-9 w-9 items-center justify-center rounded-full text-[var(--m3-on-surface-variant)] cursor-pointer"
                 >
                   {speakingPane === "source" ? (
-                    <VolumeX className="h-4 w-4 text-lapis" />
+                    <VolumeX className="h-4.5 w-4.5 text-[var(--m3-primary)]" />
                   ) : (
-                    <Volume2 className="h-4 w-4" />
+                    <Volume2 className="h-4.5 w-4.5" />
                   )}
                 </button>
               )}
@@ -513,9 +441,9 @@ export function MobileTranslateTab({
                     setPhotoPreview(null);
                   }}
                   aria-label="清空"
-                  className="flex h-9 w-9 items-center justify-center rounded-full text-ink-muted active:bg-vermilion-tint active:text-vermilion cursor-pointer"
+                  className="flex h-9 w-9 items-center justify-center rounded-full text-[var(--m3-on-surface-variant)] cursor-pointer"
                 >
-                  <Trash2 className="h-4 w-4" />
+                  <Trash2 className="h-4.5 w-4.5" />
                 </button>
               )}
             </div>
@@ -524,20 +452,19 @@ export function MobileTranslateTab({
           <textarea
             value={sourceText}
             onChange={(e) => setSourceText(e.target.value)}
-            placeholder="点此输入要翻译的文字..."
+            placeholder="输入要翻译的文本..."
             rows={4}
-            className="w-full resize-none bg-transparent px-4 py-2 text-[16px] leading-[1.68] text-ink placeholder:text-ink-muted/60 focus:outline-none"
+            className="flex-1 resize-none bg-transparent py-1 text-[17px] leading-[1.65] text-[var(--m3-on-surface)] placeholder:text-[var(--m3-on-surface-variant)]/55 focus:outline-none"
           />
 
-          {/* Bottom Bar inside Input Card: Paste-and-Translate + Primary Translate Button */}
-          <div className="flex items-center justify-between gap-2 border-t border-rule/60 px-3.5 py-2.5">
+          <div className="mt-2 flex items-center justify-between gap-2 pt-2">
             <button
               type="button"
               disabled={loading}
               onClick={() => void handlePasteAndTranslate()}
-              className="inline-flex h-10 items-center gap-1.5 rounded-full border border-rule bg-sheet px-3.5 text-[13px] font-semibold text-ink active:scale-95 cursor-pointer"
+              className="inline-flex h-10 items-center gap-1.5 rounded-full bg-[var(--m3-surface-container-highest)] px-3.5 text-[13px] font-medium text-[var(--m3-on-surface)] active:opacity-80 cursor-pointer"
             >
-              <ClipboardPaste className="h-3.5 w-3.5 text-verdigris" strokeWidth={2} />
+              <ClipboardPaste className="h-4 w-4 text-[var(--m3-primary)]" />
               粘贴即译
             </button>
 
@@ -545,67 +472,78 @@ export function MobileTranslateTab({
               type="button"
               disabled={loading || !sourceText.trim()}
               onClick={() => void runTranslate()}
-              className="btn-3d-brand inline-flex h-10 min-w-[112px] items-center justify-center gap-1.5 rounded-full px-5 text-[14.5px] font-bold text-white disabled:opacity-45 active:scale-95 cursor-pointer"
+              className="inline-flex h-10 min-w-[108px] items-center justify-center gap-1.5 rounded-full bg-[var(--m3-primary)] px-5 text-[14px] font-medium text-[var(--m3-on-primary)] disabled:opacity-40 active:opacity-90 cursor-pointer"
             >
               {loading ? <Loader2 className="h-4 w-4 animate-spin" /> : <Sparkles className="h-4 w-4" />}
-              {loading ? "翻译中" : "立即翻译"}
+              {loading ? "翻译中" : "翻译"}
             </button>
           </div>
         </div>
 
-        {/* Error Banner */}
+        {/* Photo Thumbnail Banner */}
+        {photoPreview && (
+          <div className="flex items-center justify-between gap-3 rounded-2xl bg-[var(--m3-surface-container-low)] p-3">
+            <div className="flex min-w-0 items-center gap-3">
+              <img src={photoPreview} alt="拍照预览" className="h-12 w-12 shrink-0 rounded-xl object-cover" />
+              <div className="min-w-0">
+                <div className="text-[13.5px] font-medium text-[var(--m3-on-surface)]">已识别图片文字</div>
+                <div className="truncate text-[12px] text-[var(--m3-on-surface-variant)]">可在上方继续编辑重译</div>
+              </div>
+            </div>
+            <button
+              type="button"
+              onClick={() => setPhotoPreview(null)}
+              className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full text-[var(--m3-on-surface-variant)] cursor-pointer"
+            >
+              <X className="h-4.5 w-4.5" />
+            </button>
+          </div>
+        )}
+
         {error && (
-          <div className="rounded-[16px] border border-vermilion-rule bg-vermilion-tint px-4 py-3 text-[13.5px] font-medium text-vermilion">
+          <div className="rounded-2xl bg-[var(--m3-error-container)] px-4 py-3 text-[13.5px] text-[var(--m3-on-error-container)]">
             {error}
           </div>
         )}
 
-        {/* Translation Result Card */}
+        {/* Translation Output Card */}
         {(loading || result) && (
-          <div className="motion-enter mica-sheet overflow-hidden rounded-[22px] border border-lapis-rule/60 bg-lapis-tint/20">
-            <div className="flex items-center justify-between border-b border-rule/60 px-4 py-2.5">
-              <span className="text-[12.5px] font-bold text-lapis">
+          <div className="motion-enter rounded-[24px] bg-[var(--m3-primary-container)]/45 p-4">
+            <div className="flex items-center justify-between pb-2">
+              <span className="text-[12.5px] font-semibold text-[var(--m3-primary)]">
                 {getLanguageLabel(targetLang)}
               </span>
               {result && !loading && (
-                <span className="text-[11.5px] text-ink-muted tabular-nums">
-                  {result.cached ? `缓存秒出 · ${result.elapsedMs}ms` : `${result.elapsedMs}ms`}
+                <span className="text-[12px] text-[var(--m3-on-surface-variant)] tabular-nums">
+                  {result.cached ? `缓存 · ${result.elapsedMs}ms` : `${result.elapsedMs}ms`}
                 </span>
               )}
             </div>
 
-            <div className="px-4 py-4">
-              {loading ? (
-                <div className="space-y-3">
-                  <div className="inline-flex items-center gap-2 text-[14px] font-semibold text-lapis">
-                    <Loader2 className="h-4 w-4 animate-spin" />
-                    {loadingHint}
-                  </div>
-                  <div className="space-y-2">
-                    <div className="motion-shimmer h-3.5 w-[90%] rounded-full bg-lapis-tonal" />
-                    <div className="motion-shimmer h-3.5 w-[72%] rounded-full bg-lapis-tonal/80" />
-                  </div>
+            {loading ? (
+              <div className="space-y-3 py-2">
+                <div className="inline-flex items-center gap-2 text-[14px] font-medium text-[var(--m3-primary)]">
+                  <Loader2 className="h-4 w-4 animate-spin" />
+                  {loadingHint}
                 </div>
-              ) : (
-                <div className="select-text text-[18px] leading-[1.7] font-medium whitespace-pre-wrap text-ink">
-                  {result?.translatedText}
-                </div>
-              )}
-            </div>
+                <div className="h-3.5 w-[88%] rounded-full bg-[var(--m3-primary-container)]" />
+                <div className="h-3.5 w-[68%] rounded-full bg-[var(--m3-primary-container)]/75" />
+              </div>
+            ) : (
+              <div className="select-text py-1 text-[18px] leading-[1.68] font-normal whitespace-pre-wrap text-[var(--m3-on-surface)]">
+                {result?.translatedText}
+              </div>
+            )}
 
             {result?.translatedText && !loading && (
-              <div className="grid grid-cols-4 gap-1 border-t border-rule/60 bg-sheet/55 p-2">
+              <div className="mt-3 flex items-center justify-end gap-1 border-t border-[var(--m3-outline-variant)]/40 pt-2.5">
                 <button
                   type="button"
                   onClick={() => speak("target", result.translatedText, targetLang)}
-                  className="flex min-h-[42px] flex-col items-center justify-center gap-0.5 rounded-xl text-[11px] font-semibold text-ink-secondary active:bg-sheet cursor-pointer"
+                  className="flex h-10 w-10 items-center justify-center rounded-full text-[var(--m3-on-surface-variant)] active:bg-[var(--m3-surface-container-lowest)] cursor-pointer"
+                  aria-label="朗读译文"
                 >
-                  {speakingPane === "target" ? (
-                    <VolumeX className="h-4 w-4 text-lapis" />
-                  ) : (
-                    <Volume2 className="h-4 w-4" />
-                  )}
-                  朗读
+                  {speakingPane === "target" ? <VolumeX className="h-5 w-5 text-[var(--m3-primary)]" /> : <Volume2 className="h-5 w-5" />}
                 </button>
                 <button
                   type="button"
@@ -613,40 +551,72 @@ export function MobileTranslateTab({
                     setFullscreenFlipped(false);
                     setFullscreenOpen(true);
                   }}
-                  className="flex min-h-[42px] flex-col items-center justify-center gap-0.5 rounded-xl text-[11px] font-semibold text-ink-secondary active:bg-sheet cursor-pointer"
+                  className="flex h-10 w-10 items-center justify-center rounded-full text-[var(--m3-on-surface-variant)] active:bg-[var(--m3-surface-container-lowest)] cursor-pointer"
+                  aria-label="全屏大字展示"
                 >
-                  <Maximize2 className="h-4 w-4" />
-                  大字展示
+                  <Maximize2 className="h-5 w-5" />
                 </button>
                 <button
                   type="button"
                   onClick={() => void handleCopy()}
-                  className="flex min-h-[42px] flex-col items-center justify-center gap-0.5 rounded-xl text-[11px] font-semibold text-ink-secondary active:bg-sheet cursor-pointer"
+                  className="flex h-10 w-10 items-center justify-center rounded-full text-[var(--m3-on-surface-variant)] active:bg-[var(--m3-surface-container-lowest)] cursor-pointer"
+                  aria-label="复制译文"
                 >
-                  {copied ? (
-                    <Check className="h-4 w-4 text-verdigris" />
-                  ) : (
-                    <Copy className="h-4 w-4" />
-                  )}
-                  {copied ? "已复制" : "复制"}
+                  {copied ? <Check className="h-5 w-5 text-[var(--m3-tertiary)]" /> : <Copy className="h-5 w-5" />}
                 </button>
                 <button
                   type="button"
                   onClick={() => void handleShare()}
-                  className="flex min-h-[42px] flex-col items-center justify-center gap-0.5 rounded-xl text-[11px] font-semibold text-ink-secondary active:bg-sheet cursor-pointer"
+                  className="flex h-10 w-10 items-center justify-center rounded-full text-[var(--m3-on-surface-variant)] active:bg-[var(--m3-surface-container-lowest)] cursor-pointer"
+                  aria-label="分享译文"
                 >
-                  <Share2 className="h-4 w-4" />
-                  分享
+                  <Share2 className="h-5 w-5" />
                 </button>
               </div>
             )}
           </div>
         )}
 
-        {/* Quick Phrases Strip (when idle) */}
-        {!sourceText && !result && (
-          <div className="pt-1">
-            <div className="mb-2 px-1 text-[12px] font-semibold text-ink-muted">常用场景一键试译</div>
+        {/* 3 M3 Tonal Tool Tiles (Camera / Gallery / Face-to-Face) — positioned in reachable middle/lower zone */}
+        <div className="mt-auto space-y-3 pt-2">
+          <div className="grid grid-cols-3 gap-2.5">
+            <button
+              type="button"
+              disabled={loading}
+              onClick={() => cameraRef.current?.click()}
+              className="flex min-h-[76px] flex-col items-center justify-center gap-2 rounded-[20px] bg-[var(--m3-surface-container-low)] p-3 active:bg-[var(--m3-surface-container-high)] cursor-pointer"
+            >
+              <span className="flex h-9 w-9 items-center justify-center rounded-full bg-[var(--m3-primary-container)] text-[var(--m3-on-primary-container)]">
+                <Camera className="h-4.5 w-4.5" />
+              </span>
+              <span className="text-[12.5px] font-medium text-[var(--m3-on-surface)]">拍照翻译</span>
+            </button>
+
+            <button
+              type="button"
+              disabled={loading}
+              onClick={() => galleryRef.current?.click()}
+              className="flex min-h-[76px] flex-col items-center justify-center gap-2 rounded-[20px] bg-[var(--m3-surface-container-low)] p-3 active:bg-[var(--m3-surface-container-high)] cursor-pointer"
+            >
+              <span className="flex h-9 w-9 items-center justify-center rounded-full bg-[var(--m3-warm-container)] text-[var(--m3-on-warm-container)]">
+                <ImageIcon className="h-4.5 w-4.5" />
+              </span>
+              <span className="text-[12.5px] font-medium text-[var(--m3-on-surface)]">相册识图</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => setConversationOpen(true)}
+              className="flex min-h-[76px] flex-col items-center justify-center gap-2 rounded-[20px] bg-[var(--m3-surface-container-low)] p-3 active:bg-[var(--m3-surface-container-high)] cursor-pointer"
+            >
+              <span className="flex h-9 w-9 items-center justify-center rounded-full bg-[var(--m3-tertiary-container)] text-[var(--m3-on-tertiary-container)]">
+                <MessagesSquare className="h-4.5 w-4.5" />
+              </span>
+              <span className="text-[12.5px] font-medium text-[var(--m3-on-surface)]">面对面聊</span>
+            </button>
+          </div>
+
+          {!sourceText && !result && (
             <div className="no-scrollbar flex gap-2 overflow-x-auto pb-1">
               {QUICK_PHRASES.map((p) => (
                 <button
@@ -658,17 +628,16 @@ export function MobileTranslateTab({
                     setSourceText(p.text);
                     void runTranslate(p.text, p.src, p.tgt);
                   }}
-                  className="mica-surface shrink-0 rounded-full border px-3.5 py-2 text-[13px] font-semibold text-ink-secondary active:scale-95 cursor-pointer"
+                  className="shrink-0 rounded-lg border border-[var(--m3-outline-variant)] bg-[var(--m3-surface-container-lowest)] px-3 py-1.5 text-[12.5px] font-medium text-[var(--m3-on-surface-variant)] cursor-pointer"
                 >
                   {p.label}
                 </button>
               ))}
             </div>
-          </div>
-        )}
+          )}
+        </div>
       </div>
 
-      {/* Native Bottom-Sheet Language Picker */}
       <MobileLanguageSheet
         open={langPickerMode !== null}
         mode={langPickerMode ?? "source"}
@@ -680,7 +649,6 @@ export function MobileTranslateTab({
         onClose={() => setLangPickerMode(null)}
       />
 
-      {/* Face-to-Face 180° Split-Screen Conversation Mode */}
       <MobileConversationMode
         open={conversationOpen}
         onClose={() => setConversationOpen(false)}
@@ -689,21 +657,20 @@ export function MobileTranslateTab({
         otherLang={targetLang}
       />
 
-      {/* Fullscreen Large-Type Display Modal (with 180° flip) */}
       {fullscreenOpen && result?.translatedText && (
         <div
           role="dialog"
           aria-modal="true"
           aria-label="全屏大字展示"
-          className="fixed inset-0 z-50 flex flex-col bg-sheet text-ink safe-top safe-bottom"
+          className="m3-safe-top m3-safe-bottom fixed inset-0 z-50 flex flex-col bg-[var(--m3-surface)] text-[var(--m3-on-surface)]"
         >
-          <div className="flex items-center justify-between border-b border-rule px-4 py-3">
-            <span className="text-[14px] font-bold text-ink-secondary">全屏大字展示</span>
+          <div className="flex h-14 items-center justify-between border-b border-[var(--m3-outline-variant)]/40 px-4">
+            <span className="text-[15px] font-medium text-[var(--m3-on-surface-variant)]">全屏大字展示</span>
             <div className="flex items-center gap-2">
               <button
                 type="button"
                 onClick={() => speak("target", result.translatedText, targetLang)}
-                className="inline-flex h-9 items-center gap-1 rounded-full border border-rule px-3 text-[13px] font-semibold cursor-pointer"
+                className="inline-flex h-9 items-center gap-1 rounded-full bg-[var(--m3-surface-container-high)] px-3.5 text-[13px] font-medium cursor-pointer"
               >
                 <Volume2 className="h-4 w-4" />
                 朗读
@@ -711,7 +678,7 @@ export function MobileTranslateTab({
               <button
                 type="button"
                 onClick={() => setFullscreenFlipped((v) => !v)}
-                className="inline-flex h-9 items-center gap-1 rounded-full border border-rule px-3 text-[13px] font-semibold cursor-pointer"
+                className="inline-flex h-9 items-center gap-1 rounded-full bg-[var(--m3-surface-container-high)] px-3.5 text-[13px] font-medium cursor-pointer"
               >
                 <RotateCw className="h-4 w-4" />
                 翻转
@@ -719,7 +686,7 @@ export function MobileTranslateTab({
               <button
                 type="button"
                 onClick={() => setFullscreenOpen(false)}
-                className="flex h-9 w-9 items-center justify-center rounded-full bg-linen text-ink cursor-pointer"
+                className="flex h-9 w-9 items-center justify-center rounded-full bg-[var(--m3-surface-container-high)] cursor-pointer"
               >
                 <X className="h-5 w-5" />
               </button>
@@ -732,11 +699,11 @@ export function MobileTranslateTab({
               fullscreenFlipped && "rotate-180"
             )}
           >
-            <div className="font-editorial text-[32px] leading-[1.42] font-bold whitespace-pre-wrap text-ink">
+            <div className="text-[32px] leading-[1.42] font-semibold whitespace-pre-wrap text-[var(--m3-on-surface)]">
               {result.translatedText}
             </div>
             {sourceText.trim() && (
-              <div className="mt-6 border-t border-rule pt-4 text-[15px] leading-relaxed text-ink-muted">
+              <div className="mt-6 border-t border-[var(--m3-outline-variant)]/50 pt-4 text-[15px] leading-relaxed text-[var(--m3-on-surface-variant)]">
                 {sourceText}
               </div>
             )}

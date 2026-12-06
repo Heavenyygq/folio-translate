@@ -1,14 +1,5 @@
 import { useMemo, useState } from "react";
-import {
-  Check,
-  Clock,
-  Copy,
-  FileText,
-  Languages,
-  Search,
-  Trash2,
-  X,
-} from "lucide-react";
+import { Check, Clock, Copy, FileText, Languages, Search, Trash2, X } from "lucide-react";
 import type { HistoryEntry } from "@/lib/history";
 import { cn, formatRelativeTime, getLanguageLabel } from "@/lib/utils";
 import { ProviderIcon } from "@/components/ui/ProviderIcon";
@@ -24,7 +15,7 @@ export function MobileHistoryTab({
   onDeleteEntry: (id: string) => void;
   onClearAll: () => void;
 }) {
-  const [filter, setFilter] = useState<"all" | "text" | "document">("all");
+  const [filter, setFilter] = useState<"all" | "document" | "text">("all");
   const [query, setQuery] = useState("");
   const [confirmClear, setConfirmClear] = useState(false);
   const [copiedId, setCopiedId] = useState<string | null>(null);
@@ -51,100 +42,109 @@ export function MobileHistoryTab({
   }
 
   return (
-    <div className="flex h-full flex-col overflow-hidden">
-      <header className="safe-top flex shrink-0 items-center justify-between px-4 pt-3 pb-2">
-        <span className="font-editorial text-[22px] font-bold tracking-[-0.02em] text-ink">
-          翻译记录
-        </span>
-        {history.length > 0 && (
-          confirmClear ? (
-            <div className="flex items-center gap-1.5">
+    <div className="flex h-full flex-col bg-[var(--m3-surface)]">
+      {/* M3 Top App Bar (64dp + safe inset) */}
+      <header className="m3-safe-top shrink-0 bg-[var(--m3-surface)]">
+        <div className="flex h-16 items-center justify-between px-4">
+          <span className="text-[22px] leading-7 font-medium tracking-[-0.01em] text-[var(--m3-on-surface)]">
+            历史记录
+          </span>
+          {history.length > 0 &&
+            (confirmClear ? (
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => {
+                    onClearAll();
+                    setConfirmClear(false);
+                  }}
+                  className="h-9 rounded-full bg-[var(--m3-error)] px-3.5 text-[12.5px] font-medium text-white cursor-pointer"
+                >
+                  确认清空
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setConfirmClear(false)}
+                  className="h-9 rounded-full bg-[var(--m3-surface-container-high)] px-3 text-[12.5px] font-medium text-[var(--m3-on-surface)] cursor-pointer"
+                >
+                  取消
+                </button>
+              </div>
+            ) : (
               <button
                 type="button"
-                onClick={() => {
-                  onClearAll();
-                  setConfirmClear(false);
-                }}
-                className="rounded-full bg-vermilion-solid px-3 py-1.5 text-[12px] font-bold text-white cursor-pointer"
+                onClick={() => setConfirmClear(true)}
+                className="inline-flex h-9 items-center gap-1 rounded-full px-3 text-[13px] font-medium text-[var(--m3-on-surface-variant)] active:bg-[var(--m3-surface-container-high)] cursor-pointer"
               >
-                确认清空
+                <Trash2 className="h-4 w-4" />
+                清空
               </button>
-              <button
-                type="button"
-                onClick={() => setConfirmClear(false)}
-                className="rounded-full border border-rule bg-sheet px-2.5 py-1.5 text-[12px] font-medium text-ink-secondary cursor-pointer"
-              >
-                取消
-              </button>
-            </div>
-          ) : (
-            <button
-              type="button"
-              onClick={() => setConfirmClear(true)}
-              className="inline-flex h-8 items-center gap-1 rounded-full px-2.5 text-[12.5px] font-semibold text-ink-muted active:bg-vermilion-tint active:text-vermilion cursor-pointer"
-            >
-              <Trash2 className="h-3.5 w-3.5" />
-              清空
-            </button>
-          )
-        )}
+            ))}
+        </div>
       </header>
 
-      {/* Search & Filter */}
-      <div className="shrink-0 space-y-2.5 px-4 pb-2.5">
-        <div className="mica-surface flex h-11 items-center gap-2 rounded-full border px-3.5">
-          <Search className="h-4 w-4 shrink-0 text-ink-muted" />
+      {/* M3 Search Bar (56dp pill) + Segmented Filter Chips */}
+      <div className="shrink-0 space-y-3 px-4 pb-3">
+        <div className="flex h-13 items-center gap-3 rounded-full bg-[var(--m3-surface-container-high)] px-4">
+          <Search className="h-5 w-5 shrink-0 text-[var(--m3-on-surface-variant)]" />
           <input
             type="text"
             value={query}
             onChange={(e) => setQuery(e.target.value)}
-            placeholder="搜索历史原文、译文或文档名..."
-            className="min-w-0 flex-1 bg-transparent text-[15px] text-ink placeholder:text-ink-muted/65 focus:outline-none"
+            placeholder="搜索文档名、原文或译文"
+            className="min-w-0 flex-1 bg-transparent text-[15px] text-[var(--m3-on-surface)] placeholder:text-[var(--m3-on-surface-variant)]/70 focus:outline-none"
           />
           {query && (
             <button
               type="button"
               onClick={() => setQuery("")}
-              className="flex h-7 w-7 items-center justify-center rounded-full text-ink-muted cursor-pointer"
+              className="flex h-8 w-8 items-center justify-center rounded-full text-[var(--m3-on-surface-variant)] cursor-pointer"
             >
-              <X className="h-4 w-4" />
+              <X className="h-4.5 w-4.5" />
             </button>
           )}
         </div>
 
-        <div className="grid grid-cols-3 gap-1 rounded-full border border-rule bg-linen/75 p-1">
+        <div className="flex gap-2">
           {(
             [
               { id: "all", label: `全部 (${history.length})` },
-              { id: "text", label: "快译" },
               { id: "document", label: "文档" },
+              { id: "text", label: "快译" },
             ] as const
-          ).map((tab) => (
-            <button
-              key={tab.id}
-              type="button"
-              onClick={() => setFilter(tab.id)}
-              className={cn(
-                "h-8 rounded-full text-[12.5px] font-semibold transition-colors cursor-pointer",
-                filter === tab.id ? "bg-sheet text-lapis shadow-xs" : "text-ink-secondary"
-              )}
-            >
-              {tab.label}
-            </button>
-          ))}
+          ).map((chip) => {
+            const active = filter === chip.id;
+            return (
+              <button
+                key={chip.id}
+                type="button"
+                onClick={() => setFilter(chip.id)}
+                className={cn(
+                  "inline-flex h-8 items-center rounded-lg px-3.5 text-[13px] font-medium transition-colors cursor-pointer",
+                  active
+                    ? "bg-[var(--m3-secondary-container)] text-[var(--m3-on-secondary-container)]"
+                    : "border border-[var(--m3-outline-variant)] bg-transparent text-[var(--m3-on-surface-variant)]"
+                )}
+              >
+                {chip.label}
+              </button>
+            );
+          })}
         </div>
       </div>
 
       {/* History List */}
       <div className="flex-1 overflow-y-auto px-4 pb-6">
         {filtered.length === 0 ? (
-          <div className="flex flex-col items-center justify-center py-16 text-center text-ink-muted">
-            <Clock className="mb-3 h-9 w-9 opacity-35" strokeWidth={1.6} />
-            <div className="text-[14.5px] font-semibold text-ink-secondary">
-              {history.length === 0 ? "还没有翻译记录" : "没有找到匹配记录"}
+          <div className="flex h-full flex-col items-center justify-center pb-12 text-center text-[var(--m3-on-surface-variant)]">
+            <span className="mb-3 flex h-14 w-14 items-center justify-center rounded-2xl bg-[var(--m3-surface-container-high)]">
+              <Clock className="h-7 w-7 opacity-60" />
+            </span>
+            <div className="text-[15px] font-medium text-[var(--m3-on-surface)]">
+              {history.length === 0 ? "暂无翻译记录" : "未找到匹配内容"}
             </div>
-            <div className="mt-1 text-[12.5px]">
-              {history.length === 0 ? "快译、拍照识图与文档翻译都会自动保存在这里" : "换个关键词试试"}
+            <div className="mt-1 text-[13px]">
+              {history.length === 0 ? "文档与快译记录会自动保存在本地" : "尝试换个关键词搜索"}
             </div>
           </div>
         ) : (
@@ -153,16 +153,16 @@ export function MobileHistoryTab({
               <div
                 key={entry.id}
                 onClick={() => onSelectEntry(entry)}
-                className="mica-sheet rounded-[20px] border border-rule p-4 active:scale-[0.99] cursor-pointer"
+                className="rounded-[20px] bg-[var(--m3-surface-container-low)] p-4 active:bg-[var(--m3-surface-container-high)] cursor-pointer"
               >
-                <div className="flex items-start justify-between gap-2">
+                <div className="flex items-center justify-between gap-2">
                   <div className="flex min-w-0 items-center gap-2">
                     <span
                       className={cn(
                         "flex h-7 w-7 shrink-0 items-center justify-center rounded-lg",
                         entry.kind === "document"
-                          ? "bg-lapis-tint text-lapis"
-                          : "bg-verdigris-tint text-verdigris"
+                          ? "bg-[var(--m3-primary-container)] text-[var(--m3-on-primary-container)]"
+                          : "bg-[var(--m3-tertiary-container)] text-[var(--m3-on-tertiary-container)]"
                       )}
                     >
                       {entry.kind === "document" ? (
@@ -171,27 +171,25 @@ export function MobileHistoryTab({
                         <Languages className="h-4 w-4" />
                       )}
                     </span>
-                    <div className="min-w-0">
-                      <div className="flex items-center gap-1.5 text-[11.5px] text-ink-muted">
-                        <ProviderIcon provider={entry.provider} className="h-3.5 w-3.5 shrink-0" />
-                        <span>
-                          {getLanguageLabel(entry.sourceLang)} → {getLanguageLabel(entry.targetLang)}
-                        </span>
-                        <span>· {formatRelativeTime(entry.createdAt)}</span>
-                      </div>
+                    <div className="flex min-w-0 items-center gap-1.5 text-[12px] text-[var(--m3-on-surface-variant)]">
+                      <ProviderIcon provider={entry.provider} className="h-3.5 w-3.5 shrink-0" />
+                      <span className="truncate">
+                        {getLanguageLabel(entry.sourceLang)} → {getLanguageLabel(entry.targetLang)}
+                      </span>
+                      <span className="shrink-0">· {formatRelativeTime(entry.createdAt)}</span>
                     </div>
                   </div>
 
-                  <div className="flex shrink-0 items-center gap-1" onClick={(e) => e.stopPropagation()}>
+                  <div className="flex shrink-0 items-center gap-0.5" onClick={(e) => e.stopPropagation()}>
                     {entry.kind === "text" && (
                       <button
                         type="button"
                         onClick={() => void copyText(entry.id, entry.translatedText)}
                         aria-label="复制译文"
-                        className="flex h-8 w-8 items-center justify-center rounded-full text-ink-muted active:bg-sheet cursor-pointer"
+                        className="flex h-9 w-9 items-center justify-center rounded-full text-[var(--m3-on-surface-variant)] cursor-pointer"
                       >
                         {copiedId === entry.id ? (
-                          <Check className="h-4 w-4 text-verdigris" />
+                          <Check className="h-4 w-4 text-[var(--m3-tertiary)]" />
                         ) : (
                           <Copy className="h-4 w-4" />
                         )}
@@ -200,8 +198,8 @@ export function MobileHistoryTab({
                     <button
                       type="button"
                       onClick={() => onDeleteEntry(entry.id)}
-                      aria-label="删除记录"
-                      className="flex h-8 w-8 items-center justify-center rounded-full text-ink-muted active:bg-vermilion-tint active:text-vermilion cursor-pointer"
+                      aria-label="删除"
+                      className="flex h-9 w-9 items-center justify-center rounded-full text-[var(--m3-on-surface-variant)] cursor-pointer"
                     >
                       <Trash2 className="h-4 w-4" />
                     </button>
@@ -209,18 +207,20 @@ export function MobileHistoryTab({
                 </div>
 
                 {entry.kind === "document" ? (
-                  <div className="mt-2">
-                    <div className="truncate text-[15px] font-bold text-ink">{entry.fileName}</div>
-                    <div className="mt-0.5 text-[12px] text-ink-muted">
-                      {entry.format.toUpperCase()} · {entry.totalSegments} 段双语内容 · 点此继续阅读
+                  <div className="mt-2.5">
+                    <div className="truncate text-[15px] font-medium text-[var(--m3-on-surface)]">
+                      {entry.fileName}
+                    </div>
+                    <div className="mt-0.5 text-[12.5px] text-[var(--m3-on-surface-variant)]">
+                      {entry.format.toUpperCase()} · {entry.totalSegments} 段双语内容
                     </div>
                   </div>
                 ) : (
                   <div className="mt-2 space-y-1">
-                    <div className="line-clamp-2 text-[14px] text-ink-secondary">
+                    <div className="line-clamp-2 text-[13.5px] text-[var(--m3-on-surface-variant)]">
                       {entry.sourceText}
                     </div>
-                    <div className="line-clamp-2 text-[15px] font-semibold text-ink">
+                    <div className="line-clamp-2 text-[15px] font-medium text-[var(--m3-on-surface)]">
                       {entry.translatedText}
                     </div>
                   </div>

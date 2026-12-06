@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { CheckCircle2, Clock, FileText, Languages, Settings2 } from "lucide-react";
+import { Clock, FileText, Languages, Settings } from "lucide-react";
 import type {
   AppConfig,
   BilingualDocumentArtifact,
@@ -34,6 +34,7 @@ import {
   type ThemeAppearanceMap,
 } from "@/lib/appearance";
 import { cn } from "@/lib/utils";
+import "./m3.css";
 import { MobileTranslateTab } from "@/mobile/MobileTranslateTab";
 import { MobileDocumentTab } from "@/mobile/MobileDocumentTab";
 import { MobileHistoryTab } from "@/mobile/MobileHistoryTab";
@@ -45,7 +46,15 @@ export function MobileApp() {
   const [tab, setTab] = useState<MobileTab>("documents");
   const [docReadingMode, setDocReadingMode] = useState(false);
   const [config, setConfig] = useState<AppConfig | null>(null);
-  const [theme, setTheme] = useState<AppTheme>(() => loadTheme());
+  const [theme, setTheme] = useState<AppTheme>(() => {
+    try {
+      const saved = window.localStorage.getItem("folio-theme-v1");
+      if (!saved) return "liquid-glass";
+    } catch {
+      // ignore
+    }
+    return loadTheme();
+  });
   const [appearances, setAppearances] = useState<ThemeAppearanceMap>(() => loadAllAppearances());
   const currentAppearance = appearances[theme];
 
@@ -69,6 +78,24 @@ export function MobileApp() {
   const toastTimerRef = useRef<number | null>(null);
   const pendingProgressRef = useRef<Map<string, JobProgressEvent>>(new Map());
   const completedJobIdsRef = useRef<Set<string>>(new Set());
+
+  // Activate M3 mobile scope & sensible Android edge-to-edge fallback insets before MainActivity pushes exact dp
+  useEffect(() => {
+    const root = document.documentElement;
+    root.setAttribute("data-mobile", "true");
+    const isAndroid = typeof navigator !== "undefined" && /Android/i.test(navigator.userAgent);
+    if (isAndroid) {
+      if (!root.style.getPropertyValue("--safe-top")) {
+        root.style.setProperty("--safe-top", "32px");
+      }
+      if (!root.style.getPropertyValue("--safe-bottom")) {
+        root.style.setProperty("--safe-bottom", "24px");
+      }
+    }
+    return () => {
+      root.removeAttribute("data-mobile");
+    };
+  }, []);
 
   const showToast = useCallback((msg: string) => {
     setToast(msg);
@@ -232,8 +259,11 @@ export function MobileApp() {
 
   if (!config) {
     return (
-      <div className="flex h-[100dvh] w-screen items-center justify-center bg-vellum text-ink">
-        <span className="font-editorial text-[20px] font-bold">Folio Translate</span>
+      <div className="flex h-[100dvh] w-screen flex-col items-center justify-center gap-3 bg-[var(--m3-surface)] text-[var(--m3-on-surface)]">
+        <div className="h-9 w-9 animate-spin rounded-full border-[3px] border-[var(--m3-primary-container)] border-t-[var(--m3-primary)]" />
+        <span className="text-[15px] font-medium text-[var(--m3-on-surface-variant)]">
+          Folio Translate
+        </span>
       </div>
     );
   }
@@ -244,16 +274,15 @@ export function MobileApp() {
     (entry): entry is DocumentHistoryEntry => entry.kind === "document"
   );
 
-  return (
-    <div className="relative flex h-[100dvh] w-screen flex-col overflow-hidden text-ink">
-      <div className="folio-bg-layer" aria-hidden="true" />
+  const showNavBar = !(tab === "documents" && docReadingMode);
 
-      {/* Active Full-Screen Tab Content */}
-      <main className="min-h-0 flex-1 overflow-hidden">
+  return (
+    <div className="relative flex h-[100dvh] w-screen flex-col overflow-hidden bg-[var(--m3-surface)] text-[var(--m3-on-surface)]">
+      {/* Main Full-Screen Tab Container */}
+      <main className="relative min-h-0 flex-1 overflow-hidden">
         {tab === "documents" && (
           <MobileDocumentTab
             config={config}
-            theme={theme}
             onOpenSettings={() => setTab("settings")}
             recentDocs={recentDocs}
             onOpenRecentDoc={handleSelectHistory}
@@ -272,7 +301,6 @@ export function MobileApp() {
         {tab === "translate" && (
           <MobileTranslateTab
             config={config}
-            theme={theme}
             onOpenSettings={() => setTab("settings")}
             onTextTranslated={handleTextTranslated}
             restoreRequest={restoreTextRequest}
@@ -303,52 +331,69 @@ export function MobileApp() {
         )}
       </main>
 
-      {/* Native 4-Tab Mobile Bottom Bar (hidden during full-screen distraction-free document reading) */}
-      {!(tab === "documents" && docReadingMode) && (
-      <nav
-        aria-label="底部导航"
-        className="mica-surface safe-bottom grid shrink-0 grid-cols-4 gap-1 border-t border-rule px-2 pt-1.5 pb-1.5"
-      >
-        {(
-          [
-            { id: "documents", label: "文档", icon: FileText, badge: runningJobsCount },
-            { id: "translate", label: "快译", icon: Languages },
-            { id: "history", label: "历史", icon: Clock },
-            { id: "settings", label: "我的", icon: Settings2 },
-          ] as const
-        ).map((item) => {
-          const Icon = item.icon;
-          const active = tab === item.id;
-          return (
-            <button
-              key={item.id}
-              type="button"
-              onClick={() => setTab(item.id)}
-              className={cn(
-                "relative flex min-h-[48px] flex-col items-center justify-center gap-0.5 rounded-2xl py-1 text-[11.5px] font-medium transition-colors active:scale-95 cursor-pointer",
-                active ? "bg-lapis-tonal/80 font-bold text-lapis" : "text-ink-muted"
-              )}
-            >
-              <Icon className="h-[19px] w-[19px]" strokeWidth={active ? 2.2 : 1.9} />
-              <span>{item.label}</span>
-              {"badge" in item && item.badge > 0 && (
-                <span className="absolute top-1 right-4 flex h-4 min-w-4 items-center justify-center rounded-full bg-lapis px-1 text-[9.5px] font-bold text-white">
-                  {item.badge}
-                </span>
-              )}
-            </button>
-          );
-        })}
-      </nav>
+      {/* Strict Google Material Design 3 Navigation Bar (80dp content + dynamic bottom gesture inset) */}
+      {showNavBar && (
+        <nav
+          aria-label="底部导航"
+          className="m3-safe-bottom shrink-0 border-t border-[var(--m3-outline-variant)]/45 bg-[var(--m3-surface-container)]"
+        >
+          <div className="grid h-20 grid-cols-4 items-center px-2">
+            {(
+              [
+                { id: "documents", label: "文档", icon: FileText, badge: runningJobsCount },
+                { id: "translate", label: "快译", icon: Languages },
+                { id: "history", label: "历史", icon: Clock },
+                { id: "settings", label: "设置", icon: Settings },
+              ] as const
+            ).map((item) => {
+              const Icon = item.icon;
+              const active = tab === item.id;
+              return (
+                <button
+                  key={item.id}
+                  type="button"
+                  onClick={() => setTab(item.id)}
+                  className="flex h-full flex-col items-center justify-center gap-1 select-none cursor-pointer"
+                >
+                  {/* M3 64dp x 32dp Pill Active Indicator */}
+                  <span
+                    className={cn(
+                      "relative flex h-8 w-16 items-center justify-center rounded-full transition-colors duration-200",
+                      active
+                        ? "bg-[var(--m3-secondary-container)] text-[var(--m3-on-secondary-container)]"
+                        : "bg-transparent text-[var(--m3-on-surface-variant)]"
+                    )}
+                  >
+                    <Icon className="h-[22px] w-[22px]" strokeWidth={active ? 2.2 : 1.8} />
+                    {"badge" in item && item.badge > 0 && (
+                      <span className="absolute -top-0.5 right-2.5 flex h-4 min-w-4 items-center justify-center rounded-full bg-[var(--m3-error)] px-1 text-[10px] font-bold text-white">
+                        {item.badge}
+                      </span>
+                    )}
+                  </span>
+                  <span
+                    className={cn(
+                      "text-[12px] leading-4 tracking-[0.02em]",
+                      active
+                        ? "font-semibold text-[var(--m3-on-surface)]"
+                        : "font-medium text-[var(--m3-on-surface-variant)]"
+                    )}
+                  >
+                    {item.label}
+                  </span>
+                </button>
+              );
+            })}
+          </div>
+        </nav>
       )}
 
-      {/* Floating Mobile Toast (cleanly above Bottom Nav) */}
+      {/* M3 Snackbar */}
       {toast && (
         <div
           key={toast}
-          className="motion-toast acrylic-modal pointer-events-none fixed bottom-22 left-1/2 z-50 flex max-w-[90vw] -translate-x-1/2 items-center gap-2 rounded-full border border-verdigris-rule px-4 py-2 text-[13px] font-semibold text-ink shadow-lg"
+          className="motion-toast pointer-events-none fixed right-4 bottom-24 left-4 z-50 mx-auto flex max-w-md items-center justify-between rounded-xl bg-[#2f3036] px-4 py-3 text-[14px] font-medium text-[#f2f0f4] shadow-lg"
         >
-          <CheckCircle2 className="h-4 w-4 shrink-0 text-verdigris" />
           <span className="truncate">{toast}</span>
         </div>
       )}

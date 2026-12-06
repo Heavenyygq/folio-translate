@@ -1,4 +1,5 @@
-"""Apply Folio's SDK and NDK versions after running Tauri Android init."""
+"""Apply Folio's SDK/NDK versions, Android 15/16 Edge-to-Edge WindowInsets bridge,
+and full-screen display-cutout configuration after running Tauri Android init."""
 
 import re
 from pathlib import Path
@@ -21,8 +22,145 @@ else:
     if count != 1:
         raise SystemExit(f"Expected one android block in {gradle}")
 
-if not any("enableEdgeToEdge()" in activity.read_text(encoding="utf-8")
-           for activity in (project / "app" / "src" / "main").rglob("MainActivity.kt")):
-    raise SystemExit("Expected edge-to-edge setup in Tauri's generated MainActivity.kt")
-
 gradle.write_text(source, encoding="utf-8")
+
+# 1. Patch AndroidManifest.xml for modern full-screen phones (20:9 / 21:9 / foldables, no TV leanback letterboxing)
+manifest = project / "app" / "src" / "main" / "AndroidManifest.xml"
+manifest_src = manifest.read_text(encoding="utf-8")
+
+# Remove TV leanback intent category & feature so OEM ROMs never force compatibility aspect ratio
+manifest_src = re.sub(r'(?m)^\s*<category android:name="android\.intent\.category\.LEANBACK_LAUNCHER"\s*/>\s*\n?', "", manifest_src)
+manifest_src = re.sub(r'(?m)^\s*<uses-feature android:name="android\.software\.leanback"[^>]*/>\s*\n?', "", manifest_src)
+
+# Ensure android.max_aspect meta-data exists inside <application>
+if "android.max_aspect" not in manifest_src:
+    manifest_src = manifest_src.replace(
+        "<application",
+        "<application\n        android:resizeableActivity=\"true\"" if "resizeableActivity" not in manifest_src else "<application",
+        1,
+    )
+    manifest_src = re.sub(
+        r"(<application[^>]*>)",
+        r'\1\n        <meta-data android:name="android.max_aspect" android:value="2.8" />',
+        manifest_src,
+        count=1,
+    )
+
+# Ensure MainActivity uses adjustResize and resizeableActivity="true"
+if "windowSoftInputMode" not in manifest_src:
+    manifest_src = re.sub(
+        r'(<activity\b[^>]*android:name="\.MainActivity")',
+        r'\1\n            android:resizeableActivity="true"\n            android:windowSoftInputMode="adjustResize"',
+        manifest_src,
+        count=1,
+    )
+
+manifest.write_text(manifest_src, encoding="utf-8")
+
+# 2. Patch MainActivity.kt with official Android 15/16 Edge-to-Edge + DisplayCutout + WindowInsetsCompat -> CSS vars bridge
+activities = list((project / "app" / "src" / "main").rglob("MainActivity.kt"))
+if not activities:
+    raise SystemExit("Expected MainActivity.kt in generated Android project")
+
+activity_path = activities[0]
+orig_activity = activity_path.read_text(encoding="utf-8")
+pkg_match = re.search(r"(?m)^package\s+([\w.]+)", orig_activity)
+pkg_name = pkg_match.group(1) if pkg_match else "app.foliotranslate.desktop"
+
+main_activity_kt = f"""package {pkg_name}
+
+import android.graphics.Color
+import android.os.Build
+import android.os.Bundle
+import android.view.View
+import android.view.ViewGroup
+import android.view.WindowManager
+import android.webkit.WebView
+import androidx.activity.SystemBarStyle
+import androidx.activity.enableEdgeToEdge
+import androidx.core.view.ViewCompat
+import androidx.core.view.WindowInsetsCompat
+import kotlin.math.ceil
+
+class MainActivity : TauriActivity() {{
+  private var topDp = 0
+  private var bottomDp = 0
+  private var leftDp = 0
+  private var rightDp = 0
+  private var imeDp = 0
+
+  override fun onCreate(savedInstanceState: Bundle?) {{
+    enableEdgeToEdge(
+      statusBarStyle = SystemBarStyle.auto(Color.TRANSPARENT, Color.TRANSPARENT),
+      navigationBarStyle = SystemBarStyle.auto(Color.TRANSPARENT, Color.TRANSPARENT),
+    )
+    super.onCreate(savedInstanceState)
+
+    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {{
+      window.attributes = window.attributes.apply {{
+        layoutInDisplayCutoutMode =
+          if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {{
+            WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_ALWAYS
+          }} else {{
+            WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES
+          }}
+      }}
+    }}
+
+    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {{
+      window.isNavigationBarContrastEnforced = false
+    }}
+
+    val rootView = window.decorView
+    ViewCompat.setOnApplyWindowInsetsListener(rootView) {{ view, insets ->
+      val bars = insets.getInsets(
+        WindowInsetsCompat.Type.systemBars() or WindowInsetsCompat.Type.displayCutout()
+      )
+      val ime = insets.getInsets(WindowInsetsCompat.Type.ime())
+      val density = resources.displayMetrics.density.coerceAtLeast(1f)
+      topDp = ceil(bars.top / density).toInt()
+      bottomDp = ceil(bars.bottom / density).toInt()
+      leftDp = ceil(bars.left / density).toInt()
+      rightDp = ceil(bars.right / density).toInt()
+      imeDp = ceil((ime.bottom - bars.bottom).coerceAtLeast(0) / density).toInt()
+      pushInsetsToWebView(view)
+      insets
+    }}
+    ViewCompat.requestApplyInsets(rootView)
+  }}
+
+  override fun onResume() {{
+    super.onResume()
+    val root = window.decorView
+    root.postDelayed({{ pushInsetsToWebView(root) }}, 180)
+    root.postDelayed({{ pushInsetsToWebView(root) }}, 700)
+    root.postDelayed({{ pushInsetsToWebView(root) }}, 1800)
+  }}
+
+  private fun findWebView(view: View): WebView? {{
+    if (view is WebView) return view
+    if (view is ViewGroup) {{
+      for (i in 0 until view.childCount) {{
+        val found = findWebView(view.getChildAt(i))
+        if (found != null) return found
+      }}
+    }}
+    return null
+  }}
+
+  private fun pushInsetsToWebView(root: View) {{
+    val wv = findWebView(root) ?: return
+    val js = "(function(){{var r=document.documentElement.style;" +
+      "r.setProperty('--safe-top','${{topDp}}px');" +
+      "r.setProperty('--safe-bottom','${{bottomDp}}px');" +
+      "r.setProperty('--safe-left','${{leftDp}}px');" +
+      "r.setProperty('--safe-right','${{rightDp}}px');" +
+      "r.setProperty('--ime-bottom','${{imeDp}}px');" +
+      "}})();"
+    wv.post {{ wv.evaluateJavascript(js, null) }}
+  }}
+}}
+"""
+
+activity_path.write_text(main_activity_kt, encoding="utf-8")
+print(f"Configured Android SDK 36, Edge-to-Edge WindowInsets bridge, and full-screen manifest at {project}")
