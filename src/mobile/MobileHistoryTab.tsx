@@ -46,8 +46,8 @@ export function MobileHistoryTab({
       {/* M3 Top App Bar (64dp + safe inset) */}
       <header className="m3-safe-top shrink-0 bg-[var(--m3-surface)]">
         <div className="flex h-16 items-center justify-between px-4">
-          <span className="m3-editorial-title text-[23px] leading-7 font-semibold text-[var(--m3-on-surface)]">
-            历史记录
+          <span className="m3-editorial-title text-[1.4rem] leading-7 font-semibold text-[var(--m3-on-surface)]">
+            历史
           </span>
           {history.length > 0 &&
             (confirmClear ? (
@@ -91,7 +91,7 @@ export function MobileHistoryTab({
             type="text"
             value={query}
             onChange={(e) => setQuery(e.target.value)}
-            placeholder="搜索文档名、原文或译文"
+            placeholder="搜索文档或译文"
             className="min-w-0 flex-1 bg-transparent text-[15px] text-[var(--m3-on-surface)] placeholder:text-[var(--m3-on-surface-variant)]/70 focus:outline-none"
           />
           {query && (
@@ -140,11 +140,11 @@ export function MobileHistoryTab({
             <span className="mb-3 flex h-14 w-14 items-center justify-center rounded-2xl bg-[var(--m3-surface-container-high)]">
               <Clock className="h-7 w-7 opacity-60" />
             </span>
-            <div className="text-[15px] font-medium text-[var(--m3-on-surface)]">
-              {history.length === 0 ? "暂无翻译记录" : "未找到匹配内容"}
+            <div className="text-[0.95rem] font-medium text-[var(--m3-on-surface)]">
+              {history.length === 0 ? "暂无记录" : "无匹配内容"}
             </div>
-            <div className="mt-1 text-[13px]">
-              {history.length === 0 ? "文档与快译记录会自动保存在本地" : "尝试换个关键词搜索"}
+            <div className="mt-1 text-[0.8rem]">
+              {history.length === 0 ? "翻译过的文档与文本会保存在这里" : "换个关键词试试"}
             </div>
           </div>
         ) : (

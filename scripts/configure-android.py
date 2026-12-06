@@ -76,6 +76,8 @@ import android.view.View
 import android.view.ViewGroup
 import android.view.WindowManager
 import android.webkit.WebView
+import android.widget.Toast
+import androidx.activity.OnBackPressedCallback
 import androidx.activity.SystemBarStyle
 import androidx.activity.enableEdgeToEdge
 import androidx.core.view.ViewCompat
@@ -88,6 +90,7 @@ class MainActivity : TauriActivity() {{
   private var leftDp = 0
   private var rightDp = 0
   private var imeDp = 0
+  private var lastRootBackAt = 0L
 
   override fun onCreate(savedInstanceState: Bundle?) {{
     enableEdgeToEdge(
@@ -127,6 +130,32 @@ class MainActivity : TauriActivity() {{
       insets
     }}
     ViewCompat.requestApplyInsets(rootView)
+
+    // Official AndroidX OnBackPressedDispatcher: delegate edge-swipe back to JS LIFO stack,
+    // and require double-back within 2s at root screen so users never accidentally exit.
+    onBackPressedDispatcher.addCallback(this, object : OnBackPressedCallback(true) {{
+      override fun handleOnBackPressed() {{
+        val wv = findWebView(window.decorView)
+        if (wv == null) {{
+          moveTaskToBack(true)
+          return
+        }}
+        wv.evaluateJavascript(
+          "(function(){{try{{return window.__folioHandleBack ? !!window.__folioHandleBack() : false;}}catch(e){{return false;}}}})()"
+        ) {{ raw ->
+          if (raw == "true") {{
+            return@evaluateJavascript
+          }}
+          val now = System.currentTimeMillis()
+          if (now - lastRootBackAt < 2000L) {{
+            moveTaskToBack(true)
+          }} else {{
+            lastRootBackAt = now
+            Toast.makeText(this@MainActivity, "再滑一次退出 Folio", Toast.LENGTH_SHORT).show()
+          }}
+        }}
+      }}
+    }})
   }}
 
   override fun onResume() {{

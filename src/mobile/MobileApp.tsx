@@ -35,6 +35,7 @@ import {
 } from "@/lib/appearance";
 import { cn } from "@/lib/utils";
 import "./m3.css";
+import { installMobileBackBridge, useMobileBackHandler } from "@/mobile/backStack";
 import { FolioSealMark } from "@/mobile/FolioIcons";
 import { MobileTranslateTab } from "@/mobile/MobileTranslateTab";
 import { MobileDocumentTab } from "@/mobile/MobileDocumentTab";
@@ -52,6 +53,7 @@ const NAV_TABS: { id: MobileTab; label: string; icon: typeof FileText }[] = [
 
 export function MobileApp() {
   const [tab, setTab] = useState<MobileTab>("documents");
+  const tabStackRef = useRef<MobileTab[]>([]);
   const [docReadingMode, setDocReadingMode] = useState(false);
   const [config, setConfig] = useState<AppConfig | null>(null);
   const [theme, setTheme] = useState<AppTheme>(() => {
@@ -88,6 +90,7 @@ export function MobileApp() {
   const completedJobIdsRef = useRef<Set<string>>(new Set());
 
   useEffect(() => {
+    const uninstallBack = installMobileBackBridge();
     const root = document.documentElement;
     root.setAttribute("data-mobile", "true");
     const isAndroid = typeof navigator !== "undefined" && /Android/i.test(navigator.userAgent);
@@ -100,9 +103,43 @@ export function MobileApp() {
       }
     }
     return () => {
+      uninstallBack();
       root.removeAttribute("data-mobile");
+      root.style.removeProperty("--m3-root-font-size");
     };
   }, []);
+
+  const navigateTab = useCallback(
+    (next: MobileTab) => {
+      if (next === tab) return;
+      if (next === "documents") {
+        tabStackRef.current = [];
+      } else {
+        tabStackRef.current = [...tabStackRef.current.filter((t) => t !== next), tab].slice(-4);
+      }
+      setTab(next);
+    },
+    [tab]
+  );
+
+  const handleBackTab = useCallback(() => {
+    const prev = tabStackRef.current;
+    if (prev.length === 0) {
+      setTab("documents");
+      return;
+    }
+    const last = prev[prev.length - 1];
+    tabStackRef.current = prev.slice(0, -1);
+    setTab(last);
+  }, []);
+
+  useMobileBackHandler(tab !== "documents", handleBackTab);
+
+  useEffect(() => {
+    const scale = currentAppearance?.uiScale ?? 100;
+    const rootPx = scale <= 92 ? "14.5px" : scale >= 110 ? "18px" : "16px";
+    document.documentElement.style.setProperty("--m3-root-font-size", rootPx);
+  }, [currentAppearance?.uiScale]);
 
   const showToast = useCallback((msg: string) => {
     setToast(msg);
@@ -257,10 +294,10 @@ export function MobileApp() {
   function handleSelectHistory(entry: HistoryEntry) {
     if (entry.kind === "text") {
       setRestoreTextRequest({ entry, seq: Date.now() });
-      setTab("translate");
+      navigateTab("translate");
     } else {
       setReopenDocRequest({ entry, seq: Date.now() });
-      setTab("documents");
+      navigateTab("documents");
     }
   }
 
@@ -294,7 +331,7 @@ export function MobileApp() {
         {tab === "documents" && (
           <MobileDocumentTab
             config={config}
-            onOpenSettings={() => setTab("settings")}
+            onOpenSettings={() => navigateTab("settings")}
             recentDocs={recentDocs}
             onOpenRecentDoc={handleSelectHistory}
             activeJobs={activeJobsList}
@@ -312,7 +349,7 @@ export function MobileApp() {
         {tab === "translate" && (
           <MobileTranslateTab
             config={config}
-            onOpenSettings={() => setTab("settings")}
+            onOpenSettings={() => navigateTab("settings")}
             onTextTranslated={handleTextTranslated}
             restoreRequest={restoreTextRequest}
           />
@@ -366,7 +403,7 @@ export function MobileApp() {
                 <button
                   key={item.id}
                   type="button"
-                  onClick={() => setTab(item.id)}
+                  onClick={() => navigateTab(item.id)}
                   className="m3-press relative z-10 flex h-full flex-col items-center justify-center gap-1 select-none cursor-pointer"
                 >
                   <span

@@ -3,6 +3,7 @@ import { Loader2, Mic, MicOff, Send, Volume2, VolumeX, X } from "lucide-react";
 import type { AppConfig } from "@/types/ipc";
 import { translateText } from "@/lib/ipc";
 import { cn, getLanguageLabel } from "@/lib/utils";
+import { useMobileBackHandler } from "@/mobile/backStack";
 
 type SpeechRecognitionCtor = new () => {
   lang: string;
@@ -72,6 +73,8 @@ export function MobileConversationMode({
   const [error, setError] = useState<string | null>(null);
   const recRef = useRef<InstanceType<SpeechRecognitionCtor> | null>(null);
   const speechAvailable = Boolean(getSpeechCtor());
+
+  useMobileBackHandler(open, onClose);
 
   useEffect(() => {
     if (!open) {

@@ -24,13 +24,14 @@ import type { TextHistoryEntry } from "@/lib/history";
 import { translateImageBytes, translateText } from "@/lib/ipc";
 import { cn, getLanguageLabel, getProviderLabel } from "@/lib/utils";
 import { ProviderIcon } from "@/components/ui/ProviderIcon";
+import { useMobileBackHandler } from "@/mobile/backStack";
 import { MobileLanguageSheet } from "@/mobile/MobileLanguageSheet";
 import { MobileConversationMode } from "@/mobile/MobileConversationMode";
 
 const QUICK_PHRASES = [
-  { label: "点餐询问", src: "zh", tgt: "en", text: "请问这里最推荐的招牌菜是什么？我对花生过敏。" },
-  { label: "问路出行", src: "zh", tgt: "en", text: "请问去最近的地铁站怎么走？大概需要几分钟？" },
-  { label: "英文示例", src: "en", tgt: "zh", text: "Translate once into a structured bilingual artifact, then read anywhere on your phone." },
+  { label: "点餐", src: "zh", tgt: "en", text: "请问这里最推荐的招牌菜是什么？我对花生过敏。" },
+  { label: "问路", src: "zh", tgt: "en", text: "请问去最近的地铁站怎么走？大概需要几分钟？" },
+  { label: "示例", src: "en", tgt: "zh", text: "Translate once into a structured bilingual artifact, then read anywhere on your phone." },
 ];
 
 type SpeechRecognitionCtor = new () => {
@@ -134,6 +135,8 @@ export function MobileTranslateTab({
 
   const speechAvailable = Boolean(getSpeechCtor());
   const canShare = typeof navigator !== "undefined" && typeof navigator.share === "function";
+
+  useMobileBackHandler(fullscreenOpen, () => setFullscreenOpen(false));
 
   useEffect(() => {
     return () => {
@@ -350,8 +353,8 @@ export function MobileTranslateTab({
       {/* M3 Top App Bar (64dp + safe inset) */}
       <header className="m3-safe-top shrink-0 bg-[var(--m3-surface)]">
         <div className="flex h-16 items-center justify-between px-4">
-          <span className="m3-editorial-title text-[23px] leading-7 font-semibold text-[var(--m3-on-surface)]">
-            随手快译
+          <span className="m3-editorial-title text-[1.4rem] leading-7 font-semibold text-[var(--m3-on-surface)]">
+            快译
           </span>
           <button
             type="button"
@@ -457,7 +460,7 @@ export function MobileTranslateTab({
           <textarea
             value={sourceText}
             onChange={(e) => setSourceText(e.target.value)}
-            placeholder="输入要翻译的文本..."
+            placeholder="输入或粘贴文本"
             rows={4}
             className="flex-1 resize-none bg-transparent py-1 text-[17px] leading-[1.65] text-[var(--m3-on-surface)] placeholder:text-[var(--m3-on-surface-variant)]/55 focus:outline-none"
           />
@@ -594,30 +597,30 @@ export function MobileTranslateTab({
               <span className="flex h-9 w-9 items-center justify-center rounded-full bg-[var(--m3-primary-container)] text-[var(--m3-on-primary-container)]">
                 <Camera className="h-4.5 w-4.5" />
               </span>
-              <span className="text-[12.5px] font-medium text-[var(--m3-on-surface)]">拍照翻译</span>
+              <span className="text-[0.8rem] font-medium text-[var(--m3-on-surface)]">拍照</span>
             </button>
 
             <button
               type="button"
               disabled={loading}
               onClick={() => galleryRef.current?.click()}
-              className="flex min-h-[76px] flex-col items-center justify-center gap-2 rounded-[20px] bg-[var(--m3-surface-container-low)] p-3 active:bg-[var(--m3-surface-container-high)] cursor-pointer"
+              className="m3-press flex min-h-[72px] flex-col items-center justify-center gap-2 rounded-[20px] bg-[var(--m3-surface-container-low)] p-3 active:bg-[var(--m3-surface-container-high)] cursor-pointer"
             >
               <span className="flex h-9 w-9 items-center justify-center rounded-full bg-[var(--m3-warm-container)] text-[var(--m3-on-warm-container)]">
                 <ImageIcon className="h-4.5 w-4.5" />
               </span>
-              <span className="text-[12.5px] font-medium text-[var(--m3-on-surface)]">相册识图</span>
+              <span className="text-[0.8rem] font-medium text-[var(--m3-on-surface)]">相册</span>
             </button>
 
             <button
               type="button"
               onClick={() => setConversationOpen(true)}
-              className="flex min-h-[76px] flex-col items-center justify-center gap-2 rounded-[20px] bg-[var(--m3-surface-container-low)] p-3 active:bg-[var(--m3-surface-container-high)] cursor-pointer"
+              className="m3-press flex min-h-[72px] flex-col items-center justify-center gap-2 rounded-[20px] bg-[var(--m3-surface-container-low)] p-3 active:bg-[var(--m3-surface-container-high)] cursor-pointer"
             >
               <span className="flex h-9 w-9 items-center justify-center rounded-full bg-[var(--m3-tertiary-container)] text-[var(--m3-on-tertiary-container)]">
                 <MessagesSquare className="h-4.5 w-4.5" />
               </span>
-              <span className="text-[12.5px] font-medium text-[var(--m3-on-surface)]">面对面聊</span>
+              <span className="text-[0.8rem] font-medium text-[var(--m3-on-surface)]">对话</span>
             </button>
           </div>
 

@@ -41,12 +41,12 @@ import { cn, formatBytes } from "@/lib/utils";
 import { ProviderIcon } from "@/components/ui/ProviderIcon";
 
 const MOBILE_PROVIDERS: { id: ProviderKind; label: string; badge?: string }[] = [
-  { id: "free_builtin", label: "免费内置 AI", badge: "免配" },
-  { id: "local_openai", label: "内置本地 LLM", badge: "离线" },
-  { id: "chatgpt_oauth", label: "ChatGPT 订阅" },
-  { id: "gemini", label: "Gemini API" },
-  { id: "openai", label: "OpenAI API" },
-  { id: "custom_openai", label: "国内 / 自定义" },
+  { id: "free_builtin", label: "免费 AI", badge: "免配" },
+  { id: "local_openai", label: "本地模型", badge: "离线" },
+  { id: "chatgpt_oauth", label: "ChatGPT" },
+  { id: "gemini", label: "Gemini" },
+  { id: "openai", label: "OpenAI" },
+  { id: "custom_openai", label: "自定义" },
 ];
 
 const MOBILE_LOCAL_MODELS: {
@@ -57,24 +57,30 @@ const MOBILE_LOCAL_MODELS: {
 }[] = [
   {
     id: "qwen3-0.6b",
-    label: "Qwen3 0.6B（极速版）",
+    label: "Qwen3 0.6B · 极速",
     size: "378 MB",
-    desc: "低内存流畅运行，日常文档与快译秒出",
+    desc: "低内存流畅，文档与快译秒出",
   },
   {
     id: "qwen3-1.7b",
-    label: "Qwen3 1.7B（高质版）",
+    label: "Qwen3 1.7B · 高质",
     size: "1.03 GB",
-    desc: "8GB+ 手机推荐，长文双语译文更自然",
+    desc: "8GB+ 推荐，长文译文更自然",
   },
 ];
 
 const MOBILE_PALETTES: { id: AppTheme; label: string; desc: string; swatch: string; accent: string }[] = [
-  { id: "liquid-glass", label: "宣纸群青", desc: "温润米白配群青朱砂（默认）", swatch: "#f9f7f2", accent: "#1b4fd8" },
-  { id: "parchment", label: "京都暖纸", desc: "古典书卷纸感配印泥红", swatch: "#f7f1e5", accent: "#a63422" },
-  { id: "dark-glass", label: "暗夜墨韵", desc: "低眩光深墨夜间阅读模式", swatch: "#121215", accent: "#90b4ff" },
-  { id: "retro-hifi", label: "青瓷雅灰", desc: "静谧松烟青灰极简色调", swatch: "#f4f6f3", accent: "#1a664b" },
+  { id: "liquid-glass", label: "宣纸群青", desc: "米白纸感 · 群青", swatch: "#f9f7f2", accent: "#1b4fd8" },
+  { id: "parchment", label: "京都暖纸", desc: "暖纸书卷 · 印红", swatch: "#f7f1e5", accent: "#a63422" },
+  { id: "dark-glass", label: "暗夜墨韵", desc: "深墨夜间低眩光", swatch: "#121215", accent: "#90b4ff" },
+  { id: "retro-hifi", label: "青瓷雅灰", desc: "松烟青灰极简", swatch: "#f4f6f3", accent: "#1a664b" },
 ];
+
+const MOBILE_FONT_SCALES = [
+  { scale: 90, label: "紧凑" },
+  { scale: 100, label: "标准" },
+  { scale: 112, label: "大字" },
+] as const;
 
 const CUSTOM_PRESETS = [
   { label: "通义千问 · 国内", baseUrl: "https://dashscope.aliyuncs.com/compatible-mode/v1", model: "qwen4-max" },
@@ -273,8 +279,8 @@ export function MobileSettingsTab({
       {/* M3 Top App Bar (64dp + safe inset) */}
       <header className="m3-safe-top shrink-0 bg-[var(--m3-surface)]">
         <div className="flex h-16 items-center justify-between px-4">
-          <span className="m3-editorial-title text-[23px] leading-7 font-semibold text-[var(--m3-on-surface)]">
-            设置与个性
+          <span className="m3-editorial-title text-[1.4rem] leading-7 font-semibold text-[var(--m3-on-surface)]">
+            设置
           </span>
           <button
             type="button"
@@ -332,8 +338,8 @@ export function MobileSettingsTab({
           </div>
 
           {draft.activeProvider === "free_builtin" && (
-            <div className="rounded-2xl bg-[var(--m3-tertiary-container)]/60 p-3.5 text-[13px] leading-relaxed text-[var(--m3-on-tertiary-container)]">
-              无需配置 API Key，开箱即用。同时支持手机文档解析与多模态图片识字翻译。
+            <div className="rounded-2xl bg-[var(--m3-tertiary-container)]/60 px-3.5 py-3 text-[0.8125rem] leading-relaxed text-[var(--m3-on-tertiary-container)]">
+              免 Key 开箱即用，支持文档翻译与图片识字。
             </div>
           )}
 
@@ -341,15 +347,15 @@ export function MobileSettingsTab({
             <div className="space-y-3 rounded-2xl bg-[var(--m3-surface-container-lowest)] p-3.5">
               <div className="flex items-start justify-between gap-2">
                 <div className="flex items-center gap-2">
-                  <Cpu className="h-4.5 w-4.5 text-[var(--m3-primary)]" />
+                  <Cpu className="h-4.5 w-4.5 shrink-0 text-[var(--m3-primary)]" />
                   <div>
-                    <div className="text-[14px] font-medium text-[var(--m3-on-surface)]">
-                      手机内置端侧大模型（纯离线）
+                    <div className="text-[0.875rem] font-medium text-[var(--m3-on-surface)]">
+                      本地离线模型
                     </div>
-                    <div className="text-[12px] text-[var(--m3-on-surface-variant)]">
+                    <div className="text-[0.75rem] text-[var(--m3-on-surface-variant)]">
                       {localStatus?.running
                         ? `运行中 · ${localStatus.activeModelId ?? selectedLocalPreset}`
-                        : "内置 Rust 推理引擎，一键下载 GGUF 即可断网翻译文档"}
+                        : "下载后可断网翻译文档与文本"}
                     </div>
                   </div>
                 </div>
@@ -433,8 +439,8 @@ export function MobileSettingsTab({
                   {localBusy
                     ? "部署中..."
                     : localStatus?.running && localStatus.activeModelId === selectedLocalPreset
-                      ? "重新加载模型"
-                      : "一键下载并启动（国内/海外）"}
+                      ? "重新加载"
+                      : "下载并启动"}
                 </button>
                 {localStatus?.running && (
                   <button
@@ -695,9 +701,9 @@ export function MobileSettingsTab({
 
         {/* SECTION 2: MATERIAL YOU COLOR THEME & FONT */}
         <section className="space-y-3.5 rounded-[24px] bg-[var(--m3-surface-container-low)] p-4">
-          <div className="flex items-center gap-2 text-[15px] font-medium text-[var(--m3-on-surface)]">
+          <div className="flex items-center gap-2 text-[0.95rem] font-medium text-[var(--m3-on-surface)]">
             <Palette className="h-4.5 w-4.5 text-[var(--m3-primary)]" />
-            Material You 配色与字体
+            外观与字号
           </div>
 
           <div className="grid grid-cols-2 gap-2.5">
@@ -737,8 +743,38 @@ export function MobileSettingsTab({
           </div>
 
           <div>
-            <div className="mb-2 text-[13px] font-medium text-[var(--m3-on-surface-variant)]">
-              阅读字体
+            <div className="mb-2 text-[0.8rem] font-medium text-[var(--m3-on-surface-variant)]">
+              界面字号
+            </div>
+            <div className="grid grid-cols-3 gap-2">
+              {MOBILE_FONT_SCALES.map((item) => {
+                const cur = appearance.uiScale ?? 100;
+                const active =
+                  (item.scale === 90 && cur <= 92) ||
+                  (item.scale === 100 && cur > 92 && cur < 110) ||
+                  (item.scale === 112 && cur >= 110);
+                return (
+                  <button
+                    key={item.scale}
+                    type="button"
+                    onClick={() => onAppearanceChange({ ...appearance, uiScale: item.scale })}
+                    className={cn(
+                      "m3-press min-h-[38px] rounded-xl text-[0.8125rem] font-medium cursor-pointer",
+                      active
+                        ? "bg-[var(--m3-secondary-container)] text-[var(--m3-on-secondary-container)]"
+                        : "border border-[var(--m3-outline-variant)] text-[var(--m3-on-surface-variant)]"
+                    )}
+                  >
+                    {item.label}
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+
+          <div>
+            <div className="mb-2 text-[0.8rem] font-medium text-[var(--m3-on-surface-variant)]">
+              字体
             </div>
             <div className="no-scrollbar flex gap-2 overflow-x-auto pb-0.5">
               {FONT_PRESETS.map((fp) => (

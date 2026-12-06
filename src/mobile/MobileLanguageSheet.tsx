@@ -1,5 +1,6 @@
 import { Check } from "lucide-react";
 import { LANGUAGES, TARGET_LANGUAGES, cn } from "@/lib/utils";
+import { useMobileBackHandler } from "@/mobile/backStack";
 
 /**
  * Editorial Material Design 3 Modal Bottom Sheet:
@@ -19,6 +20,7 @@ export function MobileLanguageSheet({
   onSelect: (code: string) => void;
   onClose: () => void;
 }) {
+  useMobileBackHandler(open, onClose);
   if (!open) return null;
   const list = mode === "source" ? LANGUAGES : TARGET_LANGUAGES;
 
@@ -45,8 +47,8 @@ export function MobileLanguageSheet({
               backgroundColor: mode === "source" ? "var(--m3-vermilion)" : "var(--m3-primary)",
             }}
           />
-          <span className="m3-editorial-title text-[20px] font-semibold text-[var(--m3-on-surface)]">
-            {mode === "source" ? "选择原文语言" : "选择译文语言"}
+          <span className="m3-editorial-title text-[1.2rem] font-semibold text-[var(--m3-on-surface)]">
+            {mode === "source" ? "原文语言" : "译文语言"}
           </span>
         </div>
 
@@ -62,7 +64,7 @@ export function MobileLanguageSheet({
                   onClose();
                 }}
                 className={cn(
-                  "m3-press flex h-13 w-full items-center justify-between rounded-2xl px-4 text-left text-[15px] cursor-pointer",
+                  "m3-press flex min-h-[52px] w-full items-center justify-between rounded-2xl px-4 py-2.5 text-left text-[0.95rem] cursor-pointer",
                   active
                     ? "bg-[var(--m3-primary-container)] font-semibold text-[var(--m3-on-primary-container)]"
                     : "font-normal text-[var(--m3-on-surface)] active:bg-[var(--m3-surface-container-high)]"

@@ -146,24 +146,26 @@
   --m3-outline-variant: #c3ccc0;
 }
 
-/* Shield mobile shell from desktop font-size override and desktop brutalist classes */
+/* Shield mobile shell from desktop font-size override while respecting user's mobile font scale */
 :root[data-mobile="true"] {
-  font-size: 16px !important;
+  font-size: var(--m3-root-font-size, 16px) !important;
   font-family: "Inter", "PingFang SC", "Noto Sans SC", "Roboto", -apple-system, BlinkMacSystemFont, sans-serif;
 }
 
 :root[data-mobile="true"] body {
   background: var(--m3-surface);
   color: var(--m3-on-surface);
-  font-size: 16px;
+  font-size: 1rem;
   line-height: 1.5;
   overflow: hidden;
+  text-wrap: pretty;
 }
 
 /* Editorial Serif Display Utility (paired strictly for headlines & book titles) */
 .m3-editorial-title {
   font-family: "EB Garamond", "Noto Serif SC", "Songti SC", Georgia, serif;
   letter-spacing: -0.015em;
+  text-wrap: balance;
 }
 
 /* Subtle fine paper grain texture for Hero Specimen Card only (zero perf impact) */

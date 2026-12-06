@@ -36,6 +36,7 @@ import {
 import { cn, formatBytes, formatRelativeTime, getLanguageLabel, getProviderLabel } from "@/lib/utils";
 import { ProviderIcon } from "@/components/ui/ProviderIcon";
 import { BilingualSpreadView, type ReaderFontScale } from "@/components/preview/BilingualSpreadView";
+import { useMobileBackHandler } from "@/mobile/backStack";
 import { MobileLanguageSheet } from "@/mobile/MobileLanguageSheet";
 import {
   FolioSealMark,
@@ -111,6 +112,15 @@ export function MobileDocumentTab({
 
   const displayMeta = focusedJob?.meta ?? selectedMeta;
   const isFullScreenReader = Boolean(artifact);
+
+  // Back-stack integration: Reader/Confirm exits to Document Home; Reader Sheet closes first (LIFO).
+  useMobileBackHandler(Boolean(artifact || displayMeta), () => {
+    onClearFocusedJob();
+    setSelectedMeta(null);
+    setArtifact(null);
+    setError(null);
+  });
+  useMobileBackHandler(readerSheet !== null, () => setReaderSheet(null));
 
   useEffect(() => {
     onReadingModeChange?.(isFullScreenReader);
@@ -563,23 +573,18 @@ export function MobileDocumentTab({
     <div className="relative flex h-full flex-col bg-[var(--m3-surface)]">
       {/* M3 Top App Bar (64dp + safe cutout inset) */}
       <header className="m3-safe-top shrink-0 bg-[var(--m3-surface)]">
-        <div className="flex h-16 items-center justify-between px-4">
+        <div className="flex min-h-[60px] items-center justify-between gap-2 px-4 py-2">
           <div className="flex items-center gap-2.5">
-            <FolioSealMark className="h-8 w-8" />
-            <div className="flex items-baseline gap-1.5">
-              <span className="m3-editorial-title text-[23px] leading-none font-semibold text-[var(--m3-on-surface)]">
-                Folio
-              </span>
-              <span className="text-[12px] font-medium text-[var(--m3-on-surface-variant)]">
-                双语书卷
-              </span>
-            </div>
+            <FolioSealMark className="h-8 w-8 shrink-0" />
+            <span className="m3-editorial-title text-[1.4rem] leading-none font-semibold text-[var(--m3-on-surface)]">
+              Folio
+            </span>
           </div>
 
           <button
             type="button"
             onClick={onOpenSettings}
-            className="m3-press inline-flex h-8 max-w-[152px] items-center gap-1.5 rounded-full border border-[var(--m3-outline-variant)]/80 bg-[var(--m3-surface-container-lowest)] px-3 text-[12px] font-medium text-[var(--m3-on-surface)] cursor-pointer"
+            className="m3-press inline-flex min-h-[34px] max-w-[160px] items-center gap-1.5 rounded-full border border-[var(--m3-outline-variant)]/80 bg-[var(--m3-surface-container-lowest)] px-3 py-1 text-[0.75rem] font-medium text-[var(--m3-on-surface)] cursor-pointer"
           >
             <ProviderIcon provider={config.activeProvider} className="h-3.5 w-3.5 shrink-0" />
             <span className="truncate">{providerLabel}</span>
@@ -589,12 +594,12 @@ export function MobileDocumentTab({
 
       {/* Balanced 20:9 Scrollable Canvas */}
       <div className="flex-1 space-y-4 overflow-y-auto px-4 pt-1 pb-24">
-        {/* Signature Bilingual Language Bar (Vermilion Source ⇄ Ultramarine Target) */}
-        <div className="m3-stagger-1 grid h-[50px] grid-cols-[1fr_auto_1fr] items-center rounded-full border border-[var(--m3-outline-variant)]/50 bg-[var(--m3-surface-container-low)] px-1.5">
+        {/* Signature Bilingual Language Bar */}
+        <div className="m3-stagger-1 grid min-h-[50px] grid-cols-[1fr_auto_1fr] items-center rounded-full border border-[var(--m3-outline-variant)]/50 bg-[var(--m3-surface-container-low)] p-1.5">
           <button
             type="button"
             onClick={() => setLangPicker("source")}
-            className="m3-press flex h-9 items-center justify-center gap-1.5 rounded-full px-3 text-[14px] font-medium text-[var(--m3-on-surface)] cursor-pointer"
+            className="m3-press flex min-h-[38px] items-center justify-center gap-1.5 rounded-full px-2 text-[0.875rem] font-medium text-[var(--m3-on-surface)] cursor-pointer"
           >
             <span className="h-2 w-2 shrink-0 rounded-full bg-[var(--m3-vermilion)]" />
             <span className="truncate">{getLanguageLabel(sourceLang)}</span>
@@ -604,7 +609,7 @@ export function MobileDocumentTab({
             type="button"
             onClick={handleSwapLang}
             aria-label="互换语言"
-            className="m3-press flex h-9 w-9 items-center justify-center rounded-full bg-[var(--m3-surface-container-lowest)] text-[var(--m3-on-surface-variant)] shadow-2xs cursor-pointer"
+            className="m3-press flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-[var(--m3-surface-container-lowest)] text-[var(--m3-on-surface-variant)] shadow-2xs cursor-pointer"
           >
             <ArrowLeftRight
               className="h-4 w-4 transition-transform duration-200"
@@ -618,7 +623,7 @@ export function MobileDocumentTab({
           <button
             type="button"
             onClick={() => setLangPicker("target")}
-            className="m3-press flex h-9 items-center justify-center gap-1.5 rounded-full px-3 text-[14px] font-semibold text-[var(--m3-primary)] cursor-pointer"
+            className="m3-press flex min-h-[38px] items-center justify-center gap-1.5 rounded-full px-2 text-[0.875rem] font-semibold text-[var(--m3-primary)] cursor-pointer"
           >
             <span className="h-2 w-2 shrink-0 rounded-full bg-[var(--m3-primary)]" />
             <span className="truncate">{getLanguageLabel(targetLang)}</span>
@@ -629,29 +634,25 @@ export function MobileDocumentTab({
         <section className="m3-stagger-2 m3-folio-card rounded-[24px] p-4">
           <div className="flex items-center justify-between gap-3">
             <div className="min-w-0 flex-1">
-              <div className="flex items-center gap-1.5 font-mono text-[10.5px] font-medium text-[var(--m3-on-surface-variant)]">
-                <span className="h-1.5 w-1.5 rounded-full bg-[var(--m3-vermilion)]" />
-                <span>FOLIO PRESS</span>
-                <span className="opacity-40">·</span>
+              <div className="flex items-center gap-1.5 text-[0.6875rem] font-medium text-[var(--m3-on-surface-variant)]">
+                <span className="h-1.5 w-1.5 shrink-0 rounded-full bg-[var(--m3-vermilion)]" />
                 <span>一译四排</span>
               </div>
-              <h1 className="m3-editorial-title mt-1.5 text-[21px] leading-[1.28] font-semibold text-[var(--m3-on-surface)]">
+              <h1 className="m3-editorial-title mt-1.5 text-[1.28rem] leading-[1.3] font-semibold text-[var(--m3-on-surface)]">
                 原版保留，
                 <br />
-                双语优雅对照
+                双语对照
               </h1>
-              <p className="mt-1 text-[12px] leading-relaxed text-[var(--m3-on-surface-variant)]">
-                译完自由切换排版，零重复消耗额度
+              <p className="mt-1 text-[0.75rem] leading-snug text-[var(--m3-on-surface-variant)]">
+                一次翻译，切排不重扣
               </p>
             </div>
 
-            {/* Interactive Morphing Twin Paper Leaves */}
             <FolioSpecimenVisual mode={specimenMode} />
           </div>
 
-          {/* Interactive Preview Mode Switcher Chips */}
-          <div className="mt-3.5 flex items-center justify-between gap-2 border-t border-[var(--m3-outline-variant)]/45 pt-3">
-            <div className="flex gap-1.5">
+          <div className="mt-3.5 flex flex-wrap items-center justify-between gap-2 border-t border-[var(--m3-outline-variant)]/45 pt-3">
+            <div className="flex flex-wrap gap-1.5">
               {SPECIMEN_TABS.map((t) => {
                 const active = specimenMode === t.id;
                 return (
@@ -660,7 +661,7 @@ export function MobileDocumentTab({
                     type="button"
                     onClick={() => setSpecimenMode(t.id)}
                     className={cn(
-                      "m3-press h-7 rounded-full px-2.5 text-[11.5px] font-medium cursor-pointer",
+                      "m3-press min-h-[28px] rounded-full px-2.5 py-1 text-[0.72rem] font-medium whitespace-nowrap cursor-pointer",
                       active
                         ? "bg-[var(--m3-primary)] text-[var(--m3-on-primary)]"
                         : "bg-[var(--m3-surface-container-low)] text-[var(--m3-on-surface-variant)]"
@@ -674,9 +675,9 @@ export function MobileDocumentTab({
             <button
               type="button"
               onClick={() => void handlePick("demo://Folio-Architecture-Paper.md")}
-              className="m3-press inline-flex h-7 items-center gap-1 text-[12px] font-semibold text-[var(--m3-primary)] cursor-pointer"
+              className="m3-press inline-flex min-h-[28px] items-center gap-1 text-[0.75rem] font-semibold whitespace-nowrap text-[var(--m3-primary)] cursor-pointer"
             >
-              试读示例
+              试读
               <ArrowRight className="h-3.5 w-3.5" />
             </button>
           </div>
@@ -717,18 +718,12 @@ export function MobileDocumentTab({
           </section>
         )}
 
-        {/* Asymmetric Editorial Format Bento (1 Featured Wide PDF + 3 Tactile Secondary Formats) */}
+        {/* Asymmetric Editorial Format Bento (zero orphan lines, scales cleanly with font size) */}
         <section className="m3-stagger-3 space-y-2.5">
-          <div className="flex items-center justify-between px-1">
-            <span className="text-[12.5px] font-medium text-[var(--m3-on-surface-variant)]">
-              按文档格式导入
-            </span>
-            <span className="font-mono text-[11px] text-[var(--m3-on-surface-variant)]/70">
-              PDF · DOCX · PPTX · IMG
-            </span>
+          <div className="px-1 text-[0.78rem] font-medium text-[var(--m3-on-surface-variant)]">
+            导入文档
           </div>
 
-          {/* Featured Wide PDF Card */}
           <button
             type="button"
             onClick={() => void handlePick()}
@@ -736,29 +731,28 @@ export function MobileDocumentTab({
           >
             <PdfArtIcon className="h-10 w-10 shrink-0" />
             <div className="min-w-0 flex-1">
-              <div className="text-[15.5px] font-semibold text-[var(--m3-on-surface)]">
-                PDF 学术论文与电子书
+              <div className="text-[0.95rem] font-semibold text-[var(--m3-on-surface)]">
+                PDF 论文与文档
               </div>
-              <div className="mt-0.5 text-[12.5px] text-[var(--m3-on-surface-variant)]">
-                智能识别多栏结构、公式与表格并生成双语译本
+              <div className="mt-0.5 text-[0.78rem] leading-snug text-[var(--m3-on-surface-variant)]">
+                保留公式、图表与多栏版式
               </div>
             </div>
             <ChevronRight className="h-5 w-5 shrink-0 text-[var(--m3-on-surface-variant)]/60" />
           </button>
 
-          {/* 3 Compact Bespoke Icon Format Tiles */}
           <div className="grid grid-cols-3 gap-2.5">
             <button
               type="button"
               onClick={() => void handlePick()}
               className="m3-press flex flex-col items-start rounded-[18px] bg-[var(--m3-surface-container-low)] p-3.5 text-left active:bg-[var(--m3-surface-container-high)] cursor-pointer"
             >
-              <WordArtIcon className="h-8 w-8" />
-              <span className="mt-2.5 text-[14px] font-semibold text-[var(--m3-on-surface)]">
+              <WordArtIcon className="h-8 w-8 shrink-0" />
+              <span className="mt-2.5 text-[0.875rem] font-semibold text-[var(--m3-on-surface)]">
                 Word
               </span>
-              <span className="mt-0.5 text-[11px] text-[var(--m3-on-surface-variant)]">
-                .docx 排版
+              <span className="mt-0.5 text-[0.7rem] text-[var(--m3-on-surface-variant)]">
+                文档对照
               </span>
             </button>
 
@@ -767,11 +761,11 @@ export function MobileDocumentTab({
               onClick={() => void handlePick()}
               className="m3-press flex flex-col items-start rounded-[18px] bg-[var(--m3-surface-container-low)] p-3.5 text-left active:bg-[var(--m3-surface-container-high)] cursor-pointer"
             >
-              <SlidesArtIcon className="h-8 w-8" />
-              <span className="mt-2.5 text-[14px] font-semibold text-[var(--m3-on-surface)]">
+              <SlidesArtIcon className="h-8 w-8 shrink-0" />
+              <span className="mt-2.5 text-[0.875rem] font-semibold text-[var(--m3-on-surface)]">
                 PPT
               </span>
-              <span className="mt-0.5 text-[11px] text-[var(--m3-on-surface-variant)]">
+              <span className="mt-0.5 text-[0.7rem] text-[var(--m3-on-surface-variant)]">
                 逐页对照
               </span>
             </button>
@@ -781,12 +775,12 @@ export function MobileDocumentTab({
               onClick={() => void handlePickPhotoDoc()}
               className="m3-press flex flex-col items-start rounded-[18px] bg-[var(--m3-surface-container-low)] p-3.5 text-left active:bg-[var(--m3-surface-container-high)] cursor-pointer"
             >
-              <ScanArtIcon className="h-8 w-8" />
-              <span className="mt-2.5 text-[14px] font-semibold text-[var(--m3-on-surface)]">
+              <ScanArtIcon className="h-8 w-8 shrink-0" />
+              <span className="mt-2.5 text-[0.875rem] font-semibold text-[var(--m3-on-surface)]">
                 相册图
               </span>
-              <span className="mt-0.5 text-[11px] text-[var(--m3-on-surface-variant)]">
-                扫图转译本
+              <span className="mt-0.5 text-[0.7rem] text-[var(--m3-on-surface-variant)]">
+                识字翻译
               </span>
             </button>
           </div>
@@ -795,11 +789,11 @@ export function MobileDocumentTab({
         {/* Recent Translated Documents Bookshelf */}
         <section className="m3-stagger-4 space-y-2">
           <div className="flex items-center justify-between px-1">
-            <span className="text-[12.5px] font-medium text-[var(--m3-on-surface-variant)]">
-              {recentDocs.length > 0 ? "最近双语书架" : "书架"}
+            <span className="text-[0.78rem] font-medium text-[var(--m3-on-surface-variant)]">
+              {recentDocs.length > 0 ? "最近书架" : "书架"}
             </span>
             {recentDocs.length > 0 && (
-              <span className="font-mono text-[11.5px] text-[var(--m3-on-surface-variant)] tabular-nums">
+              <span className="font-mono text-[0.72rem] text-[var(--m3-on-surface-variant)] tabular-nums">
                 {recentDocs.length} 册
               </span>
             )}
@@ -812,7 +806,7 @@ export function MobileDocumentTab({
                   key={doc.id}
                   type="button"
                   onClick={() => onOpenRecentDoc(doc)}
-                  className="m3-press flex min-h-[70px] w-full items-center gap-3.5 px-4 py-3 text-left active:bg-[var(--m3-surface-container-high)] cursor-pointer"
+                  className="m3-press flex min-h-[68px] w-full items-center gap-3.5 px-4 py-3 text-left active:bg-[var(--m3-surface-container-high)] cursor-pointer"
                 >
                   <span className="flex h-10 w-10 shrink-0 flex-col items-center justify-center rounded-xl bg-[var(--m3-surface-container-lowest)] font-mono text-[10px] font-bold text-[var(--m3-primary)] uppercase shadow-2xs">
                     <span>{doc.format}</span>
@@ -821,10 +815,10 @@ export function MobileDocumentTab({
                     </span>
                   </span>
                   <div className="min-w-0 flex-1">
-                    <div className="m3-editorial-title truncate text-[15.5px] font-semibold text-[var(--m3-on-surface)]">
+                    <div className="m3-editorial-title truncate text-[0.95rem] font-semibold text-[var(--m3-on-surface)]">
                       {doc.fileName}
                     </div>
-                    <div className="mt-0.5 flex items-center gap-1.5 text-[11.5px] text-[var(--m3-on-surface-variant)] tabular-nums">
+                    <div className="mt-0.5 flex flex-wrap items-center gap-x-1.5 text-[0.72rem] text-[var(--m3-on-surface-variant)] tabular-nums">
                       <span>
                         {getLanguageLabel(doc.sourceLang)} → {getLanguageLabel(doc.targetLang)}
                       </span>
@@ -848,11 +842,11 @@ export function MobileDocumentTab({
                 01
               </span>
               <div className="min-w-0 flex-1">
-                <div className="m3-editorial-title text-[15px] font-semibold text-[var(--m3-on-surface)]">
-                  Folio Architecture Paper · 示例译本
+                <div className="m3-editorial-title truncate text-[0.95rem] font-semibold text-[var(--m3-on-surface)]">
+                  示例论文 · Architecture Paper
                 </div>
-                <div className="mt-0.5 text-[12px] text-[var(--m3-on-surface-variant)]">
-                  点此打开，立即体验上下逐段对照与一键排版导出
+                <div className="mt-0.5 text-[0.75rem] leading-snug text-[var(--m3-on-surface-variant)]">
+                  点此体验双语对照与排版导出
                 </div>
               </div>
               <ChevronRight className="h-5 w-5 shrink-0 text-[var(--m3-primary)]" />
