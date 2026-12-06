@@ -6,6 +6,7 @@ import {
   BookOpen,
   Check,
   ChevronDown,
+  Clock,
   Download,
   FileText,
   FolderOpen,
@@ -33,7 +34,10 @@ import {
   pickDocumentFile,
   pickImageFile,
 } from "@/lib/ipc";
-import { cn, formatBytes, getLanguageLabel } from "@/lib/utils";
+import type { AppTheme } from "@/lib/theme";
+import { cn, formatBytes, formatRelativeTime, getLanguageLabel, getProviderLabel } from "@/lib/utils";
+import { ThemeFolioMark } from "@/components/ui/RetroGraphics";
+import { ProviderIcon } from "@/components/ui/ProviderIcon";
 import { BilingualSpreadView, type ReaderFontScale } from "@/components/preview/BilingualSpreadView";
 import { MobileLanguageSheet } from "@/mobile/MobileLanguageSheet";
 
@@ -46,6 +50,10 @@ const MOBILE_LAYOUTS: { id: LayoutMode; label: string; desc: string }[] = [
 
 export function MobileDocumentTab({
   config,
+  theme,
+  onOpenSettings,
+  recentDocs,
+  onOpenRecentDoc,
   activeJobs,
   focusedJob,
   onStartJob,
@@ -54,9 +62,14 @@ export function MobileDocumentTab({
   onClearFocusedJob,
   completedOpenRequest,
   reopenRequest,
+  onReadingModeChange,
   onToast,
 }: {
   config: AppConfig;
+  theme: AppTheme;
+  onOpenSettings: () => void;
+  recentDocs: DocumentHistoryEntry[];
+  onOpenRecentDoc: (entry: DocumentHistoryEntry) => void;
   activeJobs: ActiveDocumentJob[];
   focusedJob: ActiveDocumentJob | null;
   onStartJob: (req: DocumentTranslateRequest, meta: DocumentMeta) => Promise<ActiveDocumentJob>;
@@ -65,11 +78,13 @@ export function MobileDocumentTab({
   onClearFocusedJob: () => void;
   completedOpenRequest: { artifact: BilingualDocumentArtifact; seq: number } | null;
   reopenRequest: { entry: DocumentHistoryEntry; seq: number } | null;
+  onReadingModeChange?: (isReading: boolean) => void;
   onToast: (msg: string) => void;
 }) {
   const [sourceLang, setSourceLang] = useState(config.defaultSourceLang);
   const [targetLang, setTargetLang] = useState(config.defaultTargetLang);
   const [langPicker, setLangPicker] = useState<"source" | "target" | null>(null);
+  const [swapTurns, setSwapTurns] = useState(0);
 
   const [selectedMeta, setSelectedMeta] = useState<DocumentMeta | null>(null);
   const [artifact, setArtifact] = useState<BilingualDocumentArtifact | null>(null);
@@ -84,6 +99,12 @@ export function MobileDocumentTab({
   const [exporting, setExporting] = useState(false);
 
   const displayMeta = focusedJob?.meta ?? selectedMeta;
+  const isFullScreenReader = Boolean(artifact);
+
+  useEffect(() => {
+    onReadingModeChange?.(isFullScreenReader);
+    return () => onReadingModeChange?.(false);
+  }, [isFullScreenReader, onReadingModeChange]);
 
   useEffect(() => {
     if (!completedOpenRequest) return;
@@ -131,6 +152,18 @@ export function MobileDocumentTab({
       .sort((a, b) => a[0] - b[0])
       .map(([pageIndex, title]) => ({ pageIndex, title }));
   }, [artifact]);
+
+  function handleSwapLang() {
+    if (sourceLang === "auto") {
+      setSourceLang(targetLang === "zh" ? "en" : "zh");
+      setTargetLang(targetLang === "zh" ? "zh" : "en");
+      setSwapTurns((n) => n + 1);
+      return;
+    }
+    setSourceLang(targetLang);
+    setTargetLang(sourceLang);
+    setSwapTurns((n) => n + 1);
+  }
 
   async function handlePick(overridePath?: string) {
     setError(null);
@@ -199,7 +232,9 @@ export function MobileDocumentTab({
     setError(null);
   }
 
-  // ==================== FULL-SCREEN MOBILE READER ====================
+  const providerLabel = getProviderLabel(config.activeProvider, config.credentials.customLabel);
+
+  // ==================== FULL-SCREEN DISTRACTION-FREE MOBILE READER ====================
   if (artifact) {
     return (
       <div className="flex h-full flex-col overflow-hidden">
@@ -225,7 +260,7 @@ export function MobileDocumentTab({
             type="button"
             disabled={exporting}
             onClick={() => void handleExport()}
-            className="inline-flex h-9 items-center gap-1 rounded-full bg-lapis px-3 text-[12.5px] font-bold text-white active:scale-95 cursor-pointer"
+            className="inline-flex h-9 items-center gap-1 rounded-full bg-lapis px-3.5 text-[12.5px] font-bold text-white active:scale-95 cursor-pointer"
           >
             {exporting ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Download className="h-3.5 w-3.5" />}
             导出
@@ -233,7 +268,7 @@ export function MobileDocumentTab({
         </header>
 
         {/* Scrollable Bilingual Reading Area */}
-        <div className="flex-1 overflow-y-auto px-3 pt-3 pb-4">
+        <div className="flex-1 overflow-y-auto px-3 pt-3 pb-6">
           <BilingualSpreadView
             artifact={artifact}
             layoutMode={layoutMode}
@@ -243,14 +278,14 @@ export function MobileDocumentTab({
           />
         </div>
 
-        {/* Compact Mobile Reader Control Strip */}
-        <div className="mica-surface grid shrink-0 grid-cols-4 gap-1 border-t border-rule px-2 py-1.5">
+        {/* Single Clean Bottom Reader Control Bar (replaces main nav during reading) */}
+        <div className="mica-surface safe-bottom grid shrink-0 grid-cols-4 gap-1 border-t border-rule px-2 pt-1.5 pb-1.5">
           <button
             type="button"
             onClick={() => setReaderSheet("layout")}
-            className="flex min-h-[42px] flex-col items-center justify-center gap-0.5 rounded-xl text-[11px] font-semibold text-ink active:bg-sheet cursor-pointer"
+            className="flex min-h-[46px] flex-col items-center justify-center gap-0.5 rounded-2xl text-[11.5px] font-semibold text-ink active:bg-sheet cursor-pointer"
           >
-            <SlidersHorizontal className="h-4 w-4 text-lapis" />
+            <SlidersHorizontal className="h-4.5 w-4.5 text-lapis" />
             排版
           </button>
           <button
@@ -261,9 +296,9 @@ export function MobileDocumentTab({
               setOrder(next);
               onToast(next === "target_first" ? "译文在前 · 原文在后" : "原文在前 · 译文在后");
             }}
-            className="flex min-h-[42px] flex-col items-center justify-center gap-0.5 rounded-xl text-[11px] font-semibold text-ink disabled:opacity-40 active:bg-sheet cursor-pointer"
+            className="flex min-h-[46px] flex-col items-center justify-center gap-0.5 rounded-2xl text-[11.5px] font-semibold text-ink disabled:opacity-40 active:bg-sheet cursor-pointer"
           >
-            <ArrowUpDown className="h-4 w-4 text-ochre" />
+            <ArrowUpDown className="h-4.5 w-4.5 text-ochre" />
             换顺序
           </button>
           <button
@@ -274,17 +309,17 @@ export function MobileDocumentTab({
               setFontScale(next);
               onToast(`字号：${next === "normal" ? "标准" : next === "comfortable" ? "舒适" : "大字"}`);
             }}
-            className="flex min-h-[42px] flex-col items-center justify-center gap-0.5 rounded-xl text-[11px] font-semibold text-ink active:bg-sheet cursor-pointer"
+            className="flex min-h-[46px] flex-col items-center justify-center gap-0.5 rounded-2xl text-[11.5px] font-semibold text-ink active:bg-sheet cursor-pointer"
           >
-            <BookOpen className="h-4 w-4 text-verdigris" />
+            <BookOpen className="h-4.5 w-4.5 text-verdigris" />
             字号
           </button>
           <button
             type="button"
             onClick={() => setReaderSheet("toc")}
-            className="flex min-h-[42px] flex-col items-center justify-center gap-0.5 rounded-xl text-[11px] font-semibold text-ink active:bg-sheet cursor-pointer"
+            className="flex min-h-[46px] flex-col items-center justify-center gap-0.5 rounded-2xl text-[11.5px] font-semibold text-ink active:bg-sheet cursor-pointer"
           >
-            <List className="h-4 w-4 text-vermilion" />
+            <List className="h-4.5 w-4.5 text-vermilion" />
             目录 ({pageToc.length})
           </button>
         </div>
@@ -415,7 +450,15 @@ export function MobileDocumentTab({
                 <span className="truncate">{getLanguageLabel(sourceLang)}</span>
                 <ChevronDown className="h-3.5 w-3.5 text-ink-muted" />
               </button>
-              <ArrowLeftRight className="h-4 w-4 text-ink-muted" />
+              <button
+                type="button"
+                disabled={Boolean(focusedJob)}
+                onClick={handleSwapLang}
+                aria-label="互换语言"
+                className="flex h-9 w-9 items-center justify-center rounded-full bg-sheet/80 text-ink-secondary cursor-pointer"
+              >
+                <ArrowLeftRight className="h-4 w-4" />
+              </button>
               <button
                 type="button"
                 disabled={Boolean(focusedJob)}
@@ -491,24 +534,112 @@ export function MobileDocumentTab({
     );
   }
 
-  // ==================== DOCUMENT TAB LANDING ====================
+  // ==================== PRIMARY HOME: MOBILE DOCUMENT TRANSLATION HUB ====================
   return (
     <div className="flex h-full flex-col overflow-hidden">
+      {/* Native Mobile Brand Header */}
       <header className="safe-top flex shrink-0 items-center justify-between px-4 pt-3 pb-2">
-        <span className="font-editorial text-[22px] font-bold tracking-[-0.02em] text-ink">
-          文档翻译
-        </span>
-        <span className="rounded-full bg-lapis-tint px-2.5 py-1 text-[11.5px] font-semibold text-lapis">
-          一译四排 · 零重翻
-        </span>
+        <div className="flex items-center gap-2">
+          <ThemeFolioMark theme={theme} className="h-7 w-7" />
+          <span className="font-editorial text-[20px] font-bold tracking-[-0.02em] text-ink">
+            Folio
+          </span>
+        </div>
+        <button
+          type="button"
+          onClick={onOpenSettings}
+          className="mica-surface inline-flex h-8 max-w-[168px] items-center gap-1.5 rounded-full border px-3 text-[12px] font-semibold text-ink active:scale-95 cursor-pointer"
+        >
+          <ProviderIcon provider={config.activeProvider} className="h-3.5 w-3.5 shrink-0" />
+          <span className="truncate">{providerLabel}</span>
+        </button>
       </header>
 
       <div className="flex-1 space-y-3.5 overflow-y-auto px-4 pt-1 pb-6">
-        {/* Active Background Jobs */}
+        {/* Native Language Pair Bar (pick languages before picking file) */}
+        <div className="mica-surface grid grid-cols-[1fr_auto_1fr] items-center gap-1 rounded-[20px] border p-1.5">
+          <button
+            type="button"
+            onClick={() => setLangPicker("source")}
+            className="flex min-h-[44px] items-center justify-center gap-1.5 rounded-[14px] px-2 text-[15px] font-bold text-ink active:bg-sheet/80 cursor-pointer"
+          >
+            <span className="h-2 w-2 rounded-full bg-vermilion-solid" />
+            <span className="truncate">{getLanguageLabel(sourceLang)}</span>
+            <ChevronDown className="h-3.5 w-3.5 shrink-0 text-ink-muted" />
+          </button>
+
+          <button
+            type="button"
+            onClick={handleSwapLang}
+            aria-label="互换语言"
+            className="flex h-10 w-10 items-center justify-center rounded-full bg-sheet/85 text-ink-secondary shadow-xs active:scale-90 cursor-pointer"
+          >
+            <ArrowLeftRight
+              className="h-4 w-4 transition-transform duration-300"
+              style={{ transform: `rotate(${swapTurns * 180}deg)` }}
+              strokeWidth={2}
+            />
+          </button>
+
+          <button
+            type="button"
+            onClick={() => setLangPicker("target")}
+            className="flex min-h-[44px] items-center justify-center gap-1.5 rounded-[14px] px-2 text-[15px] font-bold text-lapis active:bg-sheet/80 cursor-pointer"
+          >
+            <span className="h-2 w-2 rounded-full bg-lapis" />
+            <span className="truncate">{getLanguageLabel(targetLang)}</span>
+            <ChevronDown className="h-3.5 w-3.5 shrink-0 text-lapis/75" />
+          </button>
+        </div>
+
+        {/* Primary Document Import Hero */}
+        <div className="mica-sheet space-y-3 rounded-[24px] border border-rule p-5">
+          <div>
+            <div className="inline-flex items-center gap-1.5 rounded-full bg-lapis-tint px-2.5 py-0.5 text-[11.5px] font-bold text-lapis">
+              保版面双语文档翻译 · 一译四排
+            </div>
+            <h1 className="font-editorial mt-2 text-[22px] leading-snug font-bold text-ink">
+              导入手机文档，生成双语译本
+            </h1>
+            <p className="mt-1 text-[13px] leading-relaxed text-ink-muted">
+              支持 PDF、Word、PPT、Markdown 与文档图片，译完随时切换上下对照或纯净译文阅读与导出
+            </p>
+          </div>
+
+          <button
+            type="button"
+            onClick={() => void handlePick()}
+            className="btn-3d-brand flex h-12 w-full items-center justify-center gap-2 rounded-full text-[15.5px] font-bold text-white active:scale-[0.98] cursor-pointer"
+          >
+            <FolderOpen className="h-5 w-5" strokeWidth={2} />
+            选择手机文档 (PDF / Word / PPT)
+          </button>
+
+          <div className="grid grid-cols-2 gap-2">
+            <button
+              type="button"
+              onClick={() => void handlePickPhotoDoc()}
+              className="flex min-h-[46px] items-center justify-center gap-1.5 rounded-2xl border border-rule bg-sheet/80 px-3 text-[13px] font-bold text-ink active:scale-[0.98] cursor-pointer"
+            >
+              <ImageIcon className="h-4 w-4 text-ochre" strokeWidth={2} />
+              相册文档图片
+            </button>
+            <button
+              type="button"
+              onClick={() => void handlePick("demo://Folio-Architecture-Paper.md")}
+              className="flex min-h-[46px] items-center justify-center gap-1.5 rounded-2xl border border-rule bg-sheet/80 px-3 text-[13px] font-bold text-ink active:scale-[0.98] cursor-pointer"
+            >
+              <Sparkles className="h-4 w-4 text-lapis" strokeWidth={2} />
+              体验示例论文
+            </button>
+          </div>
+        </div>
+
+        {/* Active Background Document Jobs */}
         {activeJobs.length > 0 && (
           <div className="space-y-2">
-            <div className="px-1 text-[12px] font-bold text-ink-muted">
-              进行中的任务 ({activeJobs.length})
+            <div className="px-1 text-[12.5px] font-bold text-ink-muted">
+              正在翻译的文档 ({activeJobs.length})
             </div>
             {activeJobs.map((job) => (
               <button
@@ -537,49 +668,41 @@ export function MobileDocumentTab({
           </div>
         )}
 
-        {/* Primary Document Import Card */}
-        <button
-          type="button"
-          onClick={() => void handlePick()}
-          className="mica-sheet flex w-full items-center gap-4 rounded-[22px] border border-rule p-5 text-left active:scale-[0.985] cursor-pointer"
-        >
-          <span className="flex h-13 w-13 shrink-0 items-center justify-center rounded-2xl bg-lapis text-white shadow-sm">
-            <FolderOpen className="h-6 w-6" strokeWidth={1.9} />
-          </span>
-          <div className="min-w-0 flex-1">
-            <div className="text-[16.5px] font-bold text-ink">导入手机文档</div>
-            <div className="mt-0.5 text-[12.5px] text-ink-muted">
-              支持 PDF、Word (.docx)、PPT (.pptx)、Markdown
+        {/* Recent Translated Documents Bookshelf */}
+        {recentDocs.length > 0 && (
+          <div className="space-y-2 pt-1">
+            <div className="flex items-center justify-between px-1">
+              <span className="text-[12.5px] font-bold text-ink-muted">最近翻译的文档</span>
+              <span className="text-[11.5px] text-ink-muted">{recentDocs.length} 份</span>
+            </div>
+            <div className="space-y-2">
+              {recentDocs.slice(0, 6).map((doc) => (
+                <button
+                  key={doc.id}
+                  type="button"
+                  onClick={() => onOpenRecentDoc(doc)}
+                  className="mica-sheet flex w-full items-center gap-3 rounded-[18px] border border-rule p-3.5 text-left active:scale-[0.99] cursor-pointer"
+                >
+                  <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-lapis-tint text-[11px] font-bold text-lapis uppercase">
+                    {doc.format}
+                  </span>
+                  <div className="min-w-0 flex-1">
+                    <div className="truncate text-[14.5px] font-bold text-ink">{doc.fileName}</div>
+                    <div className="mt-0.5 flex items-center gap-1.5 text-[11.5px] text-ink-muted">
+                      <span>
+                        {getLanguageLabel(doc.sourceLang)} → {getLanguageLabel(doc.targetLang)}
+                      </span>
+                      <span>· {doc.totalSegments} 段</span>
+                      <span className="inline-flex items-center gap-0.5">
+                        · <Clock className="h-3 w-3" /> {formatRelativeTime(doc.createdAt)}
+                      </span>
+                    </div>
+                  </div>
+                </button>
+              ))}
             </div>
           </div>
-        </button>
-
-        {/* Secondary Album / Screenshot Document Card */}
-        <button
-          type="button"
-          onClick={() => void handlePickPhotoDoc()}
-          className="mica-sheet flex w-full items-center gap-4 rounded-[22px] border border-rule p-5 text-left active:scale-[0.985] cursor-pointer"
-        >
-          <span className="flex h-13 w-13 shrink-0 items-center justify-center rounded-2xl bg-ochre-tint text-ochre">
-            <ImageIcon className="h-6 w-6" strokeWidth={1.9} />
-          </span>
-          <div className="min-w-0 flex-1">
-            <div className="text-[16.5px] font-bold text-ink">从相册选图生成双语稿</div>
-            <div className="mt-0.5 text-[12.5px] text-ink-muted">
-              识别截图/书页/长图文字并生成可排版导出的译本
-            </div>
-          </div>
-        </button>
-
-        {/* Demo Document Button */}
-        <button
-          type="button"
-          onClick={() => void handlePick("demo://Folio-Architecture-Paper.md")}
-          className="mica-surface flex min-h-[48px] w-full items-center justify-center gap-2 rounded-full border text-[14px] font-semibold text-ink active:scale-[0.98] cursor-pointer"
-        >
-          <Sparkles className="h-4 w-4 text-lapis" />
-          体验示例双语论文阅读
-        </button>
+        )}
 
         {error && (
           <div className="rounded-2xl border border-vermilion-rule bg-vermilion-tint p-4 text-[13.5px] text-vermilion">
@@ -587,6 +710,14 @@ export function MobileDocumentTab({
           </div>
         )}
       </div>
+
+      <MobileLanguageSheet
+        open={langPicker !== null}
+        mode={langPicker ?? "source"}
+        selectedCode={langPicker === "target" ? targetLang : sourceLang}
+        onSelect={(c) => (langPicker === "target" ? setTargetLang(c) : setSourceLang(c))}
+        onClose={() => setLangPicker(null)}
+      />
     </div>
   );
 }

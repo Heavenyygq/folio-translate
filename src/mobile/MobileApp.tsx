@@ -39,10 +39,11 @@ import { MobileDocumentTab } from "@/mobile/MobileDocumentTab";
 import { MobileHistoryTab } from "@/mobile/MobileHistoryTab";
 import { MobileSettingsTab } from "@/mobile/MobileSettingsTab";
 
-type MobileTab = "translate" | "documents" | "history" | "settings";
+type MobileTab = "documents" | "translate" | "history" | "settings";
 
 export function MobileApp() {
-  const [tab, setTab] = useState<MobileTab>("translate");
+  const [tab, setTab] = useState<MobileTab>("documents");
+  const [docReadingMode, setDocReadingMode] = useState(false);
   const [config, setConfig] = useState<AppConfig | null>(null);
   const [theme, setTheme] = useState<AppTheme>(() => loadTheme());
   const [appearances, setAppearances] = useState<ThemeAppearanceMap>(() => loadAllAppearances());
@@ -239,6 +240,9 @@ export function MobileApp() {
 
   const activeJobsList = Object.values(activeJobs).sort((a, b) => b.startedAt - a.startedAt);
   const runningJobsCount = activeJobsList.filter((j) => !j.error).length;
+  const recentDocs = history.filter(
+    (entry): entry is DocumentHistoryEntry => entry.kind === "document"
+  );
 
   return (
     <div className="relative flex h-[100dvh] w-screen flex-col overflow-hidden text-ink">
@@ -246,18 +250,13 @@ export function MobileApp() {
 
       {/* Active Full-Screen Tab Content */}
       <main className="min-h-0 flex-1 overflow-hidden">
-        {tab === "translate" && (
-          <MobileTranslateTab
-            config={config}
-            theme={theme}
-            onOpenSettings={() => setTab("settings")}
-            onTextTranslated={handleTextTranslated}
-            restoreRequest={restoreTextRequest}
-          />
-        )}
         {tab === "documents" && (
           <MobileDocumentTab
             config={config}
+            theme={theme}
+            onOpenSettings={() => setTab("settings")}
+            recentDocs={recentDocs}
+            onOpenRecentDoc={handleSelectHistory}
             activeJobs={activeJobsList}
             focusedJob={focusedJobId ? activeJobs[focusedJobId] ?? null : null}
             onStartJob={handleStartDocumentJob}
@@ -266,7 +265,17 @@ export function MobileApp() {
             onClearFocusedJob={() => setFocusedJobId(null)}
             completedOpenRequest={completedOpenRequest}
             reopenRequest={reopenDocRequest}
+            onReadingModeChange={setDocReadingMode}
             onToast={showToast}
+          />
+        )}
+        {tab === "translate" && (
+          <MobileTranslateTab
+            config={config}
+            theme={theme}
+            onOpenSettings={() => setTab("settings")}
+            onTextTranslated={handleTextTranslated}
+            restoreRequest={restoreTextRequest}
           />
         )}
         {tab === "history" && (
@@ -294,15 +303,16 @@ export function MobileApp() {
         )}
       </main>
 
-      {/* Native 4-Tab Mobile Bottom Bar */}
+      {/* Native 4-Tab Mobile Bottom Bar (hidden during full-screen distraction-free document reading) */}
+      {!(tab === "documents" && docReadingMode) && (
       <nav
         aria-label="底部导航"
         className="mica-surface safe-bottom grid shrink-0 grid-cols-4 gap-1 border-t border-rule px-2 pt-1.5 pb-1.5"
       >
         {(
           [
-            { id: "translate", label: "快译", icon: Languages },
             { id: "documents", label: "文档", icon: FileText, badge: runningJobsCount },
+            { id: "translate", label: "快译", icon: Languages },
             { id: "history", label: "历史", icon: Clock },
             { id: "settings", label: "我的", icon: Settings2 },
           ] as const
@@ -330,6 +340,7 @@ export function MobileApp() {
           );
         })}
       </nav>
+      )}
 
       {/* Floating Mobile Toast (cleanly above Bottom Nav) */}
       {toast && (
