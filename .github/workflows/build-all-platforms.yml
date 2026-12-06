@@ -95,6 +95,7 @@ jobs:
           echo "NDK_HOME=$ANDROID_HOME/ndk/27.3.13750724" >> "$GITHUB_ENV"
       - run: npm ci
       - run: npm run tauri -- android init --ci --skip-targets-install --config src-tauri/tauri.mobile.conf.json
+      - run: npm run tauri -- icon src-tauri/icons/icon.png
       - run: python3 scripts/configure-android.py
       - run: npm run tauri -- android build --ci --target aarch64 --target x86_64 --apk --config src-tauri/tauri.mobile.conf.json
       - name: Sign APK (v2/v3) and verify 16KB page alignment
@@ -143,6 +144,7 @@ jobs:
         run: command -v xcodegen || brew install xcodegen
       - run: npm ci
       - run: npm run tauri -- ios init --ci --skip-targets-install --config src-tauri/tauri.mobile.conf.json
+      - run: npm run tauri -- icon src-tauri/icons/icon.png
       - run: npm run tauri -- ios build --ci --target aarch64 --no-sign --archive-only --config src-tauri/tauri.mobile.conf.json
       - name: Package Xcode archive
         run: |

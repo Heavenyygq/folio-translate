@@ -2,10 +2,9 @@ import { Check } from "lucide-react";
 import { LANGUAGES, TARGET_LANGUAGES, cn } from "@/lib/utils";
 
 /**
- * Strict Material Design 3 Modal Bottom Sheet:
- * - 28dp top corner radius
- * - Centered 32dp x 4dp drag handle
- * - 56dp M3 list items with 16dp horizontal padding
+ * Editorial Material Design 3 Modal Bottom Sheet:
+ * - 28dp top corners, 32dp x 4dp centered drag handle
+ * - Uses m3-sheet-enter (320ms cubic-bezier(0.32, 0.72, 0, 1)) & m3-scrim-enter
  */
 export function MobileLanguageSheet({
   open,
@@ -25,23 +24,30 @@ export function MobileLanguageSheet({
 
   return (
     <div
-      className="motion-overlay fixed inset-0 z-50 flex items-end bg-black/45"
+      className="m3-scrim-enter fixed inset-0 z-50 flex items-end bg-black/45"
       role="dialog"
       aria-modal="true"
       aria-label={mode === "source" ? "选择源语言" : "选择目标语言"}
       onClick={onClose}
     >
       <div
-        className="motion-sheet m3-sheet-shadow m3-safe-bottom flex max-h-[76dvh] w-full flex-col overflow-hidden rounded-t-[28px] bg-[var(--m3-surface-container-low)] text-[var(--m3-on-surface)]"
+        className="m3-sheet-enter m3-sheet-shadow m3-safe-bottom flex max-h-[76dvh] w-full flex-col overflow-hidden rounded-t-[28px] bg-[var(--m3-surface-container-low)] text-[var(--m3-on-surface)]"
         onClick={(e) => e.stopPropagation()}
       >
-        {/* M3 32dp x 4dp Drag Handle */}
         <div className="flex justify-center pt-4 pb-3">
           <span className="h-1 w-8 rounded-full bg-[var(--m3-outline)]/40" />
         </div>
 
-        <div className="px-6 pb-3 text-[18px] font-medium text-[var(--m3-on-surface)]">
-          {mode === "source" ? "选择源语言" : "选择目标语言"}
+        <div className="flex items-center gap-2 px-6 pb-3">
+          <span
+            className="h-2 w-2 rounded-full"
+            style={{
+              backgroundColor: mode === "source" ? "var(--m3-vermilion)" : "var(--m3-primary)",
+            }}
+          />
+          <span className="m3-editorial-title text-[20px] font-semibold text-[var(--m3-on-surface)]">
+            {mode === "source" ? "选择原文语言" : "选择译文语言"}
+          </span>
         </div>
 
         <div className="flex-1 overflow-y-auto px-3 pb-4">
@@ -56,9 +62,9 @@ export function MobileLanguageSheet({
                   onClose();
                 }}
                 className={cn(
-                  "flex h-14 w-full items-center justify-between rounded-2xl px-4 text-left text-[15px] transition-colors cursor-pointer",
+                  "m3-press flex h-13 w-full items-center justify-between rounded-2xl px-4 text-left text-[15px] cursor-pointer",
                   active
-                    ? "bg-[var(--m3-secondary-container)] font-semibold text-[var(--m3-on-secondary-container)]"
+                    ? "bg-[var(--m3-primary-container)] font-semibold text-[var(--m3-on-primary-container)]"
                     : "font-normal text-[var(--m3-on-surface)] active:bg-[var(--m3-surface-container-high)]"
                 )}
               >

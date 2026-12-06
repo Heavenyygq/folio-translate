@@ -46,7 +46,7 @@ export function MobileHistoryTab({
       {/* M3 Top App Bar (64dp + safe inset) */}
       <header className="m3-safe-top shrink-0 bg-[var(--m3-surface)]">
         <div className="flex h-16 items-center justify-between px-4">
-          <span className="text-[22px] leading-7 font-medium tracking-[-0.01em] text-[var(--m3-on-surface)]">
+          <span className="m3-editorial-title text-[23px] leading-7 font-semibold text-[var(--m3-on-surface)]">
             历史记录
           </span>
           {history.length > 0 &&

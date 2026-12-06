@@ -1,136 +1,155 @@
 /* ==========================================================================
-   Google Material Design 3 (M3) Mobile Design System — Folio Translate
-   Strict Edge-to-Edge (Android 15/16 + iOS) & Compact Window Size Class (<600dp)
-   Completely decoupled from desktop retro-poster / glass !important overrides.
+   Folio Translate — Editorial Material Design 3 (M3 Expressive) Mobile System
+   Direction: Fine archival print studio × Google Material 3 Edge-to-Edge
+   Signature: Vermilion (Source) × Ultramarine (Translation) on Rice-Paper Ivory
+   Motion: Emil Kowalski GPU-only curves (transform / opacity), reduced-motion safe
    ========================================================================== */
 
 :root {
-  /* Default Material You (Google Sapphire Baseline — Light) */
-  --m3-surface: #f8f9fc;
+  /* Motion Tokens (exact curves from animate skill) */
+  --m3-ease-out: cubic-bezier(0.23, 1, 0.32, 1);
+  --m3-ease-in-out: cubic-bezier(0.77, 0, 0.175, 1);
+  --m3-ease-drawer: cubic-bezier(0.32, 0.72, 0, 1);
+
+  /* Default Editorial M3 Palette: Rice-Paper Ivory + Ultramarine Ink + Vermilion Seal */
+  --m3-surface: #f9f7f2;
   --m3-surface-container-lowest: #ffffff;
-  --m3-surface-container-low: #f2f4f9;
-  --m3-surface-container: #eceff6;
-  --m3-surface-container-high: #e5e9f2;
-  --m3-surface-container-highest: #dfe3ed;
+  --m3-surface-container-low: #f3efe7;
+  --m3-surface-container: #ece7dd;
+  --m3-surface-container-high: #e5dfd3;
+  --m3-surface-container-highest: #dcd5c7;
 
-  --m3-on-surface: #1a1c20;
-  --m3-on-surface-variant: #44474f;
+  --m3-on-surface: #171614;
+  --m3-on-surface-variant: #57524a;
 
-  --m3-primary: #0b57d0;
+  --m3-primary: #1b4fd8;
   --m3-on-primary: #ffffff;
-  --m3-primary-container: #d3e3fd;
-  --m3-on-primary-container: #041e49;
+  --m3-primary-container: #dce6ff;
+  --m3-on-primary-container: #09215e;
 
-  --m3-secondary: #4c5d78;
-  --m3-secondary-container: #d6e3ff;
-  --m3-on-secondary-container: #0b1c36;
+  /* Bilingual Signature Accent: Vermilion Red-Seal (Source Text) */
+  --m3-vermilion: #c83e2b;
+  --m3-vermilion-soft: #fde8e4;
 
-  --m3-tertiary: #146c2e;
-  --m3-tertiary-container: #c4eed0;
-  --m3-on-tertiary-container: #072711;
+  --m3-secondary: #4c5870;
+  --m3-secondary-container: #e2e8f7;
+  --m3-on-secondary-container: #132240;
 
-  --m3-warm-container: #ffedd5;
-  --m3-on-warm-container: #7c2d12;
+  --m3-tertiary: #166a45;
+  --m3-tertiary-container: #d3f0e1;
+  --m3-on-tertiary-container: #07291a;
 
-  --m3-error: #b3261e;
-  --m3-error-container: #f9dedc;
-  --m3-on-error-container: #410e0b;
+  --m3-warm-container: #faebd7;
+  --m3-on-warm-container: #743a10;
 
-  --m3-outline: #74777f;
-  --m3-outline-variant: #c4c6d0;
+  --m3-error: #ba1a1a;
+  --m3-error-container: #ffdad6;
+  --m3-on-error-container: #410002;
+
+  --m3-outline: #7c766c;
+  --m3-outline-variant: #d1cabd;
 }
 
-/* Warm Material You Paper Palette (when user selects parchment / retro-poster) */
+/* M3 Palette 2: Kyoto Warm Paper (暖纸书卷) */
 :root[data-mobile="true"][data-theme="parchment"],
 :root[data-mobile="true"][data-theme="retro-poster"] {
-  --m3-surface: #fbf8f3;
-  --m3-surface-container-lowest: #ffffff;
-  --m3-surface-container-low: #f5f0e8;
-  --m3-surface-container: #efe8dd;
-  --m3-surface-container-high: #e8e0d2;
-  --m3-surface-container-highest: #e1d8c8;
+  --m3-surface: #f7f1e5;
+  --m3-surface-container-lowest: #fffcf6;
+  --m3-surface-container-low: #efe6d5;
+  --m3-surface-container: #e7dcc8;
+  --m3-surface-container-high: #ded1ba;
+  --m3-surface-container-highest: #d4c5ab;
 
-  --m3-on-surface: #1f1b16;
-  --m3-on-surface-variant: #4f4539;
+  --m3-on-surface: #1f1a14;
+  --m3-on-surface-variant: #5b4f41;
 
-  --m3-primary: #9c4128;
-  --m3-on-primary: #ffffff;
-  --m3-primary-container: #ffdbd1;
-  --m3-on-primary-container: #3a0b01;
+  --m3-primary: #a63422;
+  --m3-on-primary: #fffaf5;
+  --m3-primary-container: #fbdcd5;
+  --m3-on-primary-container: #3e0c05;
 
-  --m3-secondary: #536076;
-  --m3-secondary-container: #d8e3f8;
-  --m3-on-secondary-container: #111c2d;
+  --m3-vermilion: #b83724;
+  --m3-vermilion-soft: #f9dfd9;
 
-  --m3-outline: #817567;
-  --m3-outline-variant: #d2c5b4;
+  --m3-secondary: #39557a;
+  --m3-secondary-container: #dbe6f7;
+  --m3-on-secondary-container: #0d223f;
+
+  --m3-outline: #857664;
+  --m3-outline-variant: #cfc1ac;
 }
 
-/* Material You Dark Mode (when user selects dark-glass) */
+/* M3 Palette 3: Midnight Ink Studio (暗夜墨韵) */
 :root[data-mobile="true"][data-theme="dark-glass"] {
-  --m3-surface: #111318;
-  --m3-surface-container-lowest: #0c0e13;
-  --m3-surface-container-low: #191c22;
-  --m3-surface-container: #1e2128;
-  --m3-surface-container-high: #282b33;
-  --m3-surface-container-highest: #33363f;
+  --m3-surface: #121215;
+  --m3-surface-container-lowest: #0c0c0f;
+  --m3-surface-container-low: #19191e;
+  --m3-surface-container: #202027;
+  --m3-surface-container-high: #2a2a33;
+  --m3-surface-container-highest: #353540;
 
-  --m3-on-surface: #e2e2e9;
-  --m3-on-surface-variant: #c4c6d0;
+  --m3-on-surface: #eceae4;
+  --m3-on-surface-variant: #aba8a0;
 
-  --m3-primary: #a8c7fa;
-  --m3-on-primary: #062e6f;
-  --m3-primary-container: #0842a0;
-  --m3-on-primary-container: #d3e3fd;
+  --m3-primary: #90b4ff;
+  --m3-on-primary: #07225e;
+  --m3-primary-container: #1b3675;
+  --m3-on-primary-container: #dbe6ff;
 
-  --m3-secondary: #bec6dc;
-  --m3-secondary-container: #3a465c;
-  --m3-on-secondary-container: #dae2f9;
+  --m3-vermilion: #f27b69;
+  --m3-vermilion-soft: #3a1f1c;
 
-  --m3-tertiary: #6dd58c;
-  --m3-tertiary-container: #0f5223;
-  --m3-on-tertiary-container: #c4eed0;
+  --m3-secondary: #bac3d8;
+  --m3-secondary-container: #2c3447;
+  --m3-on-secondary-container: #dce5fa;
 
-  --m3-warm-container: #4a2912;
-  --m3-on-warm-container: #ffdbbd;
+  --m3-tertiary: #72d6a3;
+  --m3-tertiary-container: #12402b;
+  --m3-on-tertiary-container: #c7f2dc;
 
-  --m3-error: #f2b8b5;
-  --m3-error-container: #8c1d18;
-  --m3-on-error-container: #f9dedc;
+  --m3-warm-container: #3d2817;
+  --m3-on-warm-container: #f8d4b4;
 
-  --m3-outline: #8e9099;
-  --m3-outline-variant: #44474f;
+  --m3-error: #ffb4ab;
+  --m3-error-container: #7c1c18;
+  --m3-on-error-container: #ffdad6;
+
+  --m3-outline: #8d8a83;
+  --m3-outline-variant: #3f3e47;
 }
 
-/* Neutral Cool Stone Palette (when user selects retro-hifi) */
+/* M3 Palette 4: Celadon Print Room (青瓷雅灰) */
 :root[data-mobile="true"][data-theme="retro-hifi"] {
-  --m3-surface: #f5f5f2;
+  --m3-surface: #f4f6f3;
   --m3-surface-container-lowest: #ffffff;
-  --m3-surface-container-low: #efefe9;
-  --m3-surface-container: #e8e8e1;
-  --m3-surface-container-high: #e1e1d9;
-  --m3-surface-container-highest: #dadad0;
+  --m3-surface-container-low: #ebefe9;
+  --m3-surface-container: #e3e8e0;
+  --m3-surface-container-high: #d9e0d6;
+  --m3-surface-container-highest: #cfd7cb;
 
-  --m3-on-surface: #1b1c18;
-  --m3-on-surface-variant: #46483e;
+  --m3-on-surface: #181c18;
+  --m3-on-surface-variant: #4c544b;
 
-  --m3-primary: #1f6b53;
+  --m3-primary: #1a664b;
   --m3-on-primary: #ffffff;
-  --m3-primary-container: #b5f0d8;
-  --m3-on-primary-container: #002117;
+  --m3-primary-container: #c8f0df;
+  --m3-on-primary-container: #05261a;
 
-  --m3-secondary: #4c6358;
-  --m3-secondary-container: #cfe9da;
-  --m3-on-secondary-container: #092017;
+  --m3-vermilion: #c74732;
+  --m3-vermilion-soft: #fae4e0;
 
-  --m3-outline: #76786e;
-  --m3-outline-variant: #c6c7bc;
+  --m3-secondary: #485e54;
+  --m3-secondary-container: #d4e8de;
+  --m3-on-secondary-container: #0c2218;
+
+  --m3-outline: #747d72;
+  --m3-outline-variant: #c3ccc0;
 }
 
 /* Shield mobile shell from desktop font-size override and desktop brutalist classes */
 :root[data-mobile="true"] {
   font-size: 16px !important;
-  font-family: "Roboto", "PingFang SC", "Noto Sans SC", -apple-system, BlinkMacSystemFont, sans-serif;
+  font-family: "Inter", "PingFang SC", "Noto Sans SC", "Roboto", -apple-system, BlinkMacSystemFont, sans-serif;
 }
 
 :root[data-mobile="true"] body {
@@ -141,7 +160,27 @@
   overflow: hidden;
 }
 
-/* Guaranteed Edge-to-Edge Safe Area Insets (outside @layer base so utilities never clobber) */
+/* Editorial Serif Display Utility (paired strictly for headlines & book titles) */
+.m3-editorial-title {
+  font-family: "EB Garamond", "Noto Serif SC", "Songti SC", Georgia, serif;
+  letter-spacing: -0.015em;
+}
+
+/* Subtle fine paper grain texture for Hero Specimen Card only (zero perf impact) */
+.m3-folio-card {
+  background-color: var(--m3-surface-container-lowest);
+  background-image: linear-gradient(
+    180deg,
+    color-mix(in srgb, var(--m3-surface-container-lowest) 94%, var(--m3-surface-container-low)) 0%,
+    var(--m3-surface-container-lowest) 100%
+  );
+  border: 1px solid color-mix(in srgb, var(--m3-outline-variant) 65%, transparent);
+  box-shadow:
+    0 1px 2px rgba(23, 22, 20, 0.04),
+    0 8px 24px -8px rgba(23, 22, 20, 0.07);
+}
+
+/* Guaranteed Edge-to-Edge Safe Area Insets */
 .m3-safe-top {
   padding-top: max(var(--safe-top, 0px), env(safe-area-inset-top, 0px));
 }
@@ -152,19 +191,108 @@
 
 .m3-fab-shadow {
   box-shadow:
-    0 1px 3px rgba(0, 0, 0, 0.14),
-    0 4px 12px rgba(0, 0, 0, 0.12);
+    0 2px 6px rgba(23, 22, 20, 0.14),
+    0 8px 20px -4px rgba(27, 79, 216, 0.22);
 }
 
 .m3-sheet-shadow {
-  box-shadow: 0 -4px 28px rgba(0, 0, 0, 0.18);
+  box-shadow: 0 -6px 32px rgba(15, 16, 20, 0.2);
 }
 
-/* M3 Reader Overrides inside mobile so BilingualSpreadView matches Material You cleanly */
+/* ==================== PURPOSEFUL GPU-ONLY MOTION SYSTEM ==================== */
+
+@keyframes m3FadeRise {
+  from {
+    opacity: 0;
+    transform: translate3d(0, 10px, 0) scale(0.985);
+  }
+  to {
+    opacity: 1;
+    transform: translate3d(0, 0, 0) scale(1);
+  }
+}
+
+@keyframes m3SheetRise {
+  from {
+    opacity: 0.65;
+    transform: translate3d(0, 100%, 0);
+  }
+  to {
+    opacity: 1;
+    transform: translate3d(0, 0, 0);
+  }
+}
+
+@keyframes m3ScrimFade {
+  from { opacity: 0; }
+  to { opacity: 1; }
+}
+
+.m3-enter {
+  animation: m3FadeRise 240ms var(--m3-ease-out) both;
+}
+
+.m3-stagger-1 { animation: m3FadeRise 240ms var(--m3-ease-out) 30ms both; }
+.m3-stagger-2 { animation: m3FadeRise 240ms var(--m3-ease-out) 70ms both; }
+.m3-stagger-3 { animation: m3FadeRise 240ms var(--m3-ease-out) 110ms both; }
+.m3-stagger-4 { animation: m3FadeRise 240ms var(--m3-ease-out) 150ms both; }
+
+.m3-sheet-enter {
+  animation: m3SheetRise 320ms var(--m3-ease-drawer) both;
+}
+
+.m3-scrim-enter {
+  animation: m3ScrimFade 200ms ease-out both;
+}
+
+.m3-press {
+  transition: transform 130ms var(--m3-ease-out), background-color 150ms ease, opacity 150ms ease;
+}
+.m3-press:active:not(:disabled) {
+  transform: scale(0.97);
+}
+
+/* Sliding M3 Navigation Bar Pill Indicator (GPU transform only) */
+.m3-nav-pill-track {
+  transition: transform 250ms var(--m3-ease-in-out);
+  will-change: transform;
+}
+
+/* Interactive Folio Specimen Sheet Morph */
+.m3-specimen-sheet {
+  transition:
+    transform 280ms var(--m3-ease-out),
+    opacity 220ms ease,
+    inset 280ms var(--m3-ease-out),
+    width 280ms var(--m3-ease-out),
+    height 280ms var(--m3-ease-out);
+}
+
+/* Reduced Motion: gently drop travel/scale, preserve comprehension fades */
+@media (prefers-reduced-motion: reduce) {
+  .m3-enter,
+  .m3-stagger-1,
+  .m3-stagger-2,
+  .m3-stagger-3,
+  .m3-stagger-4,
+  .m3-sheet-enter {
+    animation-name: m3ScrimFade;
+    animation-duration: 160ms;
+    animation-delay: 0ms;
+  }
+  .m3-press:active:not(:disabled) {
+    transform: none;
+  }
+  .m3-nav-pill-track {
+    transition-duration: 120ms;
+  }
+}
+
+/* M3 Reader Overrides inside mobile so BilingualSpreadView matches Editorial M3 cleanly */
 :root[data-mobile="true"] .mica-sheet {
   background: var(--m3-surface-container-lowest) !important;
-  border: 1px solid var(--m3-outline-variant) !important;
-  border-radius: 16px !important;
-  box-shadow: none !important;
+  border: 1px solid color-mix(in srgb, var(--m3-outline-variant) 65%, transparent) !important;
+  border-radius: 18px !important;
+  box-shadow: 0 1px 3px rgba(23, 22, 20, 0.04) !important;
   backdrop-filter: none !important;
 }

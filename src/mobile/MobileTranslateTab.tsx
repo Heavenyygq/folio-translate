@@ -350,13 +350,13 @@ export function MobileTranslateTab({
       {/* M3 Top App Bar (64dp + safe inset) */}
       <header className="m3-safe-top shrink-0 bg-[var(--m3-surface)]">
         <div className="flex h-16 items-center justify-between px-4">
-          <span className="text-[22px] leading-7 font-medium tracking-[-0.01em] text-[var(--m3-on-surface)]">
+          <span className="m3-editorial-title text-[23px] leading-7 font-semibold text-[var(--m3-on-surface)]">
             随手快译
           </span>
           <button
             type="button"
             onClick={onOpenSettings}
-            className="inline-flex h-8 max-w-[152px] items-center gap-1.5 rounded-lg border border-[var(--m3-outline-variant)] bg-[var(--m3-surface-container-lowest)] px-2.5 text-[12px] font-medium text-[var(--m3-on-surface)] cursor-pointer"
+            className="m3-press inline-flex h-8 max-w-[152px] items-center gap-1.5 rounded-full border border-[var(--m3-outline-variant)]/80 bg-[var(--m3-surface-container-lowest)] px-3 text-[12px] font-medium text-[var(--m3-on-surface)] cursor-pointer"
           >
             <ProviderIcon provider={config.activeProvider} className="h-3.5 w-3.5 shrink-0" />
             <span className="truncate">{providerLabel}</span>
@@ -365,13 +365,14 @@ export function MobileTranslateTab({
       </header>
 
       <div className="flex flex-1 flex-col gap-4 overflow-y-auto px-4 pt-1 pb-6">
-        {/* M3 Language Bar (52dp) */}
-        <div className="grid h-[52px] shrink-0 grid-cols-[1fr_auto_1fr] items-center rounded-full bg-[var(--m3-surface-container-high)] px-1.5">
+        {/* Signature Bilingual Language Bar */}
+        <div className="m3-stagger-1 grid h-[50px] shrink-0 grid-cols-[1fr_auto_1fr] items-center rounded-full border border-[var(--m3-outline-variant)]/50 bg-[var(--m3-surface-container-low)] px-1.5">
           <button
             type="button"
             onClick={() => setLangPickerMode("source")}
-            className="flex h-10 items-center justify-center rounded-full px-3 text-[14.5px] font-medium text-[var(--m3-on-surface)] cursor-pointer"
+            className="m3-press flex h-9 items-center justify-center gap-1.5 rounded-full px-3 text-[14px] font-medium text-[var(--m3-on-surface)] cursor-pointer"
           >
+            <span className="h-2 w-2 shrink-0 rounded-full bg-[var(--m3-vermilion)]" />
             <span className="truncate">{getLanguageLabel(sourceLang)}</span>
           </button>
 
@@ -379,25 +380,29 @@ export function MobileTranslateTab({
             type="button"
             onClick={handleSwapLang}
             aria-label="互换语言"
-            className="flex h-10 w-10 items-center justify-center rounded-full bg-[var(--m3-surface-container-lowest)] text-[var(--m3-on-surface-variant)] active:scale-95 cursor-pointer"
+            className="m3-press flex h-9 w-9 items-center justify-center rounded-full bg-[var(--m3-surface-container-lowest)] text-[var(--m3-on-surface-variant)] shadow-2xs cursor-pointer"
           >
             <ArrowLeftRight
-              className="h-4.5 w-4.5 transition-transform duration-300"
-              style={{ transform: `rotate(${swapTurns * 180}deg)` }}
+              className="h-4 w-4 transition-transform duration-200"
+              style={{
+                transform: `rotate(${swapTurns * 180}deg)`,
+                transitionTimingFunction: "var(--m3-ease-out)",
+              }}
             />
           </button>
 
           <button
             type="button"
             onClick={() => setLangPickerMode("target")}
-            className="flex h-10 items-center justify-center rounded-full px-3 text-[14.5px] font-semibold text-[var(--m3-primary)] cursor-pointer"
+            className="m3-press flex h-9 items-center justify-center gap-1.5 rounded-full px-3 text-[14px] font-semibold text-[var(--m3-primary)] cursor-pointer"
           >
+            <span className="h-2 w-2 shrink-0 rounded-full bg-[var(--m3-primary)]" />
             <span className="truncate">{getLanguageLabel(targetLang)}</span>
           </button>
         </div>
 
-        {/* Source Input Card (stretches nicely on 20:9 screen) */}
-        <div className="flex min-h-[210px] flex-col rounded-[24px] bg-[var(--m3-surface-container-low)] p-4">
+        {/* Editorial Paper Source Input Card */}
+        <div className="m3-stagger-2 m3-folio-card flex min-h-[210px] flex-col rounded-[24px] p-4">
           <div className="flex items-center justify-between pb-1">
             <span className="text-[12.5px] font-medium text-[var(--m3-on-surface-variant)]">
               {getLanguageLabel(sourceLang)}

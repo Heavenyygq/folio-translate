@@ -69,11 +69,11 @@ const MOBILE_LOCAL_MODELS: {
   },
 ];
 
-const MOBILE_PALETTES: { id: AppTheme; label: string; desc: string; swatch: string }[] = [
-  { id: "liquid-glass", label: "晴空蓝（M3 标准）", desc: "Google Material 浅色蓝调", swatch: "#0b57d0" },
-  { id: "parchment", label: "暖纸米（护眼）", desc: "温暖纸感浅色调", swatch: "#9c4128" },
-  { id: "dark-glass", label: "深邃暗黑（夜间）", desc: "Material 3 纯净暗色模式", swatch: "#111318" },
-  { id: "retro-hifi", label: "冷石绿（极简）", desc: "柔和莫兰迪灰绿色调", swatch: "#1f6b53" },
+const MOBILE_PALETTES: { id: AppTheme; label: string; desc: string; swatch: string; accent: string }[] = [
+  { id: "liquid-glass", label: "宣纸群青", desc: "温润米白配群青朱砂（默认）", swatch: "#f9f7f2", accent: "#1b4fd8" },
+  { id: "parchment", label: "京都暖纸", desc: "古典书卷纸感配印泥红", swatch: "#f7f1e5", accent: "#a63422" },
+  { id: "dark-glass", label: "暗夜墨韵", desc: "低眩光深墨夜间阅读模式", swatch: "#121215", accent: "#90b4ff" },
+  { id: "retro-hifi", label: "青瓷雅灰", desc: "静谧松烟青灰极简色调", swatch: "#f4f6f3", accent: "#1a664b" },
 ];
 
 const CUSTOM_PRESETS = [
@@ -273,8 +273,8 @@ export function MobileSettingsTab({
       {/* M3 Top App Bar (64dp + safe inset) */}
       <header className="m3-safe-top shrink-0 bg-[var(--m3-surface)]">
         <div className="flex h-16 items-center justify-between px-4">
-          <span className="text-[22px] leading-7 font-medium tracking-[-0.01em] text-[var(--m3-on-surface)]">
-            设置
+          <span className="m3-editorial-title text-[23px] leading-7 font-semibold text-[var(--m3-on-surface)]">
+            设置与个性
           </span>
           <button
             type="button"
@@ -717,10 +717,16 @@ export function MobileSettingsTab({
                   )}
                 >
                   <div className="flex w-full items-center justify-between">
-                    <span
-                      className="h-4 w-4 rounded-full border border-black/15"
-                      style={{ backgroundColor: opt.swatch }}
-                    />
+                    <span className="inline-flex items-center gap-1">
+                      <span
+                        className="h-4 w-4 rounded-full border border-black/15"
+                        style={{ backgroundColor: opt.swatch }}
+                      />
+                      <span
+                        className="h-4 w-4 -ml-1.5 rounded-full border border-white/80"
+                        style={{ backgroundColor: opt.accent }}
+                      />
+                    </span>
                     {active && <Check className="h-4 w-4" />}
                   </div>
                   <span className="mt-2 text-[13.5px] font-medium">{opt.label}</span>

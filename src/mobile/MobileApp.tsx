@@ -35,12 +35,20 @@ import {
 } from "@/lib/appearance";
 import { cn } from "@/lib/utils";
 import "./m3.css";
+import { FolioSealMark } from "@/mobile/FolioIcons";
 import { MobileTranslateTab } from "@/mobile/MobileTranslateTab";
 import { MobileDocumentTab } from "@/mobile/MobileDocumentTab";
 import { MobileHistoryTab } from "@/mobile/MobileHistoryTab";
 import { MobileSettingsTab } from "@/mobile/MobileSettingsTab";
 
 type MobileTab = "documents" | "translate" | "history" | "settings";
+
+const NAV_TABS: { id: MobileTab; label: string; icon: typeof FileText }[] = [
+  { id: "documents", label: "文档", icon: FileText },
+  { id: "translate", label: "快译", icon: Languages },
+  { id: "history", label: "历史", icon: Clock },
+  { id: "settings", label: "设置", icon: Settings },
+];
 
 export function MobileApp() {
   const [tab, setTab] = useState<MobileTab>("documents");
@@ -79,7 +87,6 @@ export function MobileApp() {
   const pendingProgressRef = useRef<Map<string, JobProgressEvent>>(new Map());
   const completedJobIdsRef = useRef<Set<string>>(new Set());
 
-  // Activate M3 mobile scope & sensible Android edge-to-edge fallback insets before MainActivity pushes exact dp
   useEffect(() => {
     const root = document.documentElement;
     root.setAttribute("data-mobile", "true");
@@ -259,9 +266,9 @@ export function MobileApp() {
 
   if (!config) {
     return (
-      <div className="flex h-[100dvh] w-screen flex-col items-center justify-center gap-3 bg-[var(--m3-surface)] text-[var(--m3-on-surface)]">
-        <div className="h-9 w-9 animate-spin rounded-full border-[3px] border-[var(--m3-primary-container)] border-t-[var(--m3-primary)]" />
-        <span className="text-[15px] font-medium text-[var(--m3-on-surface-variant)]">
+      <div className="flex h-[100dvh] w-screen flex-col items-center justify-center gap-3.5 bg-[var(--m3-surface)] text-[var(--m3-on-surface)]">
+        <FolioSealMark className="h-12 w-12" />
+        <span className="m3-editorial-title text-[20px] font-semibold text-[var(--m3-on-surface)]">
           Folio Translate
         </span>
       </div>
@@ -275,6 +282,10 @@ export function MobileApp() {
   );
 
   const showNavBar = !(tab === "documents" && docReadingMode);
+  const activeTabIdx = Math.max(
+    0,
+    NAV_TABS.findIndex((t) => t.id === tab)
+  );
 
   return (
     <div className="relative flex h-[100dvh] w-screen flex-col overflow-hidden bg-[var(--m3-surface)] text-[var(--m3-on-surface)]">
@@ -331,49 +342,51 @@ export function MobileApp() {
         )}
       </main>
 
-      {/* Strict Google Material Design 3 Navigation Bar (80dp content + dynamic bottom gesture inset) */}
+      {/* Editorial M3 Navigation Bar with GPU Sliding Pill Indicator (80dp + safe gesture inset) */}
       {showNavBar && (
         <nav
           aria-label="底部导航"
-          className="m3-safe-bottom shrink-0 border-t border-[var(--m3-outline-variant)]/45 bg-[var(--m3-surface-container)]"
+          className="m3-safe-bottom shrink-0 border-t border-[var(--m3-outline-variant)]/50 bg-[var(--m3-surface-container)]"
         >
-          <div className="grid h-20 grid-cols-4 items-center px-2">
-            {(
-              [
-                { id: "documents", label: "文档", icon: FileText, badge: runningJobsCount },
-                { id: "translate", label: "快译", icon: Languages },
-                { id: "history", label: "历史", icon: Clock },
-                { id: "settings", label: "设置", icon: Settings },
-              ] as const
-            ).map((item) => {
+          <div className="relative mx-2 grid h-20 grid-cols-4 items-center">
+            {/* GPU Sliding Pill Track */}
+            <div
+              aria-hidden="true"
+              className="m3-nav-pill-track pointer-events-none absolute top-[14px] left-0 flex w-1/4 justify-center"
+              style={{ transform: `translate3d(${activeTabIdx * 100}%, 0, 0)` }}
+            >
+              <span className="h-8 w-16 rounded-full bg-[var(--m3-primary-container)]" />
+            </div>
+
+            {NAV_TABS.map((item) => {
               const Icon = item.icon;
               const active = tab === item.id;
+              const badge = item.id === "documents" ? runningJobsCount : 0;
               return (
                 <button
                   key={item.id}
                   type="button"
                   onClick={() => setTab(item.id)}
-                  className="flex h-full flex-col items-center justify-center gap-1 select-none cursor-pointer"
+                  className="m3-press relative z-10 flex h-full flex-col items-center justify-center gap-1 select-none cursor-pointer"
                 >
-                  {/* M3 64dp x 32dp Pill Active Indicator */}
                   <span
                     className={cn(
                       "relative flex h-8 w-16 items-center justify-center rounded-full transition-colors duration-200",
                       active
-                        ? "bg-[var(--m3-secondary-container)] text-[var(--m3-on-secondary-container)]"
-                        : "bg-transparent text-[var(--m3-on-surface-variant)]"
+                        ? "text-[var(--m3-on-primary-container)]"
+                        : "text-[var(--m3-on-surface-variant)]"
                     )}
                   >
-                    <Icon className="h-[22px] w-[22px]" strokeWidth={active ? 2.2 : 1.8} />
-                    {"badge" in item && item.badge > 0 && (
-                      <span className="absolute -top-0.5 right-2.5 flex h-4 min-w-4 items-center justify-center rounded-full bg-[var(--m3-error)] px-1 text-[10px] font-bold text-white">
-                        {item.badge}
+                    <Icon className="h-[21px] w-[21px]" strokeWidth={active ? 2.1 : 1.7} />
+                    {badge > 0 && (
+                      <span className="absolute -top-0.5 right-2.5 flex h-4 min-w-4 items-center justify-center rounded-full bg-[var(--m3-vermilion)] px-1 text-[10px] font-bold text-white tabular-nums">
+                        {badge}
                       </span>
                     )}
                   </span>
                   <span
                     className={cn(
-                      "text-[12px] leading-4 tracking-[0.02em]",
+                      "text-[12px] leading-4 tracking-[0.02em] transition-colors duration-200",
                       active
                         ? "font-semibold text-[var(--m3-on-surface)]"
                         : "font-medium text-[var(--m3-on-surface-variant)]"
@@ -388,12 +401,13 @@ export function MobileApp() {
         </nav>
       )}
 
-      {/* M3 Snackbar */}
+      {/* Quiet Editorial M3 Snackbar */}
       {toast && (
         <div
           key={toast}
-          className="motion-toast pointer-events-none fixed right-4 bottom-24 left-4 z-50 mx-auto flex max-w-md items-center justify-between rounded-xl bg-[#2f3036] px-4 py-3 text-[14px] font-medium text-[#f2f0f4] shadow-lg"
+          className="m3-enter pointer-events-none fixed right-4 bottom-24 left-4 z-50 mx-auto flex max-w-md items-center gap-2.5 rounded-2xl bg-[#1d1c1a] px-4 py-3 text-[13.5px] font-medium text-[#f5f2eb] shadow-lg"
         >
+          <span className="h-2 w-2 shrink-0 rounded-full bg-[var(--m3-vermilion)]" />
           <span className="truncate">{toast}</span>
         </div>
       )}
