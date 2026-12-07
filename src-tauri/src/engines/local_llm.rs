@@ -1,8 +1,8 @@
 use std::{
     fs,
-    io,
+    io::{self, Read},
     net::TcpListener,
-    path::Path,
+    path::{Path, PathBuf},
     process::{Child, Command, Stdio},
     sync::Mutex,
     time::{Duration, Instant},
@@ -181,13 +181,52 @@ impl LocalLlmPresetId {
 pub struct LocalLlmStatus {
     installed: bool,
     running: bool,
+    native_engine: bool,
+    cached_models: Vec<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
-    active_model_id: Option<LocalLlmPresetId>,
+    active_model_id: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     base_url: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     model_file_bytes: Option<u64>,
     message: &'static str,
+}
+
+#[cfg(target_os = "android")]
+fn find_android_native_server() -> Option<(PathBuf, PathBuf)> {
+    let check_dir = |dir: PathBuf| {
+        let server = dir.join("libllama_server.so");
+        let core = dir.join("libllama.so");
+        if server.is_file() && core.is_file() {
+            Some((dir, server))
+        } else {
+            None
+        }
+    };
+    if let Some(env_dir) = std::env::var_os("FOLIO_ANDROID_NATIVE_LIB_DIR") {
+        if let Some(found) = check_dir(PathBuf::from(env_dir)) {
+            return Some(found);
+        }
+    }
+    if let Ok(maps) = fs::read_to_string("/proc/self/maps") {
+        for line in maps.lines() {
+            if let Some(path_str) = line.split_whitespace().last() {
+                if path_str.ends_with("/libfolio_translate_lib.so") {
+                    if let Some(parent) = Path::new(path_str).parent() {
+                        if let Some(found) = check_dir(parent.to_path_buf()) {
+                            return Some(found);
+                        }
+                    }
+                }
+            }
+        }
+    }
+    None
+}
+
+#[cfg(not(target_os = "android"))]
+fn find_android_native_server() -> Option<(PathBuf, PathBuf)> {
+    None
 }
 
 #[derive(Clone, Serialize)]
@@ -239,7 +278,8 @@ enum ServerBackend {
 
 struct Server {
     backend: ServerBackend,
-    preset: LocalLlmPresetId,
+    model_id: String,
+    model_bytes: u64,
     port: u16,
     ready: bool,
 }
@@ -278,24 +318,46 @@ impl LocalLlm {
             process.server = None;
         }
         let server = process.server.as_ref().filter(|server| server.ready);
-        let active_model_id = server.map(|server| server.preset);
+        let active_model_id = server.map(|server| server.model_id.clone());
         let running = server.is_some();
-        let cached =
-            active_model_id.or_else(|| PRESETS.into_iter().find(|preset| preset.cached(root)));
-        let installed =
-            running || ((IS_MOBILE || engine_installed(&root.join("bin"))) && cached.is_some());
+        let native_engine = if IS_MOBILE {
+            find_android_native_server().is_some()
+        } else {
+            true
+        };
+        let cached_presets: Vec<LocalLlmPresetId> = PRESETS
+            .into_iter()
+            .filter(|preset| preset.cached(root))
+            .collect();
+        let cached_models: Vec<String> = cached_presets
+            .iter()
+            .map(|preset| preset.id().to_owned())
+            .collect();
+        let first_cached_bytes = server
+            .map(|s| s.model_bytes)
+            .or_else(|| cached_presets.first().map(|preset| preset.download().1));
+        let engine_ready = if IS_MOBILE {
+            true
+        } else {
+            engine_installed(&root.join("bin"))
+        };
+        let installed = running || (engine_ready && !cached_presets.is_empty());
         LocalLlmStatus {
             installed,
             running,
+            native_engine,
+            cached_models,
             active_model_id,
             base_url: server.map(|server| format!("http://127.0.0.1:{}/v1", server.port)),
-            model_file_bytes: cached.map(|preset| preset.download().1),
+            model_file_bytes: first_cached_bytes,
             message: if let Some(notice) = PLATFORM_NOTICE {
                 notice
             } else if running {
                 "内置本地大模型已就绪并运行中"
             } else if installed {
                 "本地大模型已下载，点击一键启动"
+            } else if IS_MOBILE && native_engine {
+                "已内置 ARM64 原生 llama.cpp 引擎，支持手机本地跑 Qwen4 / Qwen3.5 / Qwen3 与自定义 GGUF"
             } else if IS_MOBILE {
                 "点击一键下载内置 Qwen3 端侧模型，完全离线可用"
             } else {
@@ -326,6 +388,175 @@ pub fn stop_local_llm(state: State<'_, AppState>) -> Result<LocalLlmStatus, Stri
     let mut status = llm.status(&state.app_data_dir.join("local-llm"));
     status.message = "本地大模型服务已停止";
     Ok(status)
+}
+
+#[tauri::command]
+pub fn delete_local_llm_model(
+    state: State<'_, AppState>,
+    preset_id: LocalLlmPresetId,
+) -> Result<LocalLlmStatus, String> {
+    let llm = &state.local_llm;
+    let _operation = llm
+        .operation
+        .try_lock()
+        .map_err(|_| "本地大模型正在部署，请稍候".to_owned())?;
+    {
+        let mut process = llm.process.lock().unwrap_or_else(|err| err.into_inner());
+        if process
+            .server
+            .as_ref()
+            .is_some_and(|s| s.model_id == preset_id.id())
+        {
+            process.server = None;
+        }
+    }
+    let root = state.app_data_dir.join("local-llm");
+    let path = root.join(preset_id.file());
+    if path.exists() {
+        fs::remove_file(&path).map_err(|_| "无法删除模型文件，请稍后重试".to_owned())?;
+    }
+    let mut status = llm.status(&root);
+    status.message = "已删除缓存模型并释放空间";
+    Ok(status)
+}
+
+#[tauri::command]
+pub async fn deploy_custom_local_llm(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    file_path: String,
+) -> Result<LocalLlmStatus, String> {
+    let llm = &state.local_llm;
+    let _operation = llm
+        .operation
+        .try_lock()
+        .map_err(|_| "本地大模型正在部署，请稍候".to_owned())?;
+    let root = state.app_data_dir.join("local-llm");
+    match deploy_custom(&app, llm, &root, &file_path).await {
+        Ok(()) => {
+            let status = llm.status(&root);
+            progress(&app, "ready", 100.0, 0, 0, status.message);
+            Ok(status)
+        }
+        Err(error) => {
+            progress(&app, "error", 0.0, 0, 0, &error);
+            Err(error)
+        }
+    }
+}
+
+async fn deploy_custom(
+    app: &AppHandle,
+    llm: &LocalLlm,
+    root: &Path,
+    file_path: &str,
+) -> Result<(), String> {
+    if let Some(notice) = PLATFORM_NOTICE {
+        return Err(notice.into());
+    }
+    fs::create_dir_all(root).map_err(|_| "无法创建模型文件夹，请检查存储权限后重试")?;
+    let android_native = find_android_native_server();
+    if IS_MOBILE && android_native.is_none() {
+        return Err("自定义 GGUF 模型需要 ARM64 安卓真机内置的原生 llama.cpp 引擎。".into());
+    }
+
+    let resolved_path: PathBuf =
+        if let Some(url) = crate::documents::staging::document_url(file_path).map_err(|e| e.to_string())? {
+            progress(app, "model", 10.0, 0, 0, "正在导入所选 GGUF 模型文件...");
+            let custom_dir = root.join("custom");
+            fs::create_dir_all(&custom_dir).map_err(|_| "无法创建自定义模型目录")?;
+            let raw_name = url
+                .path_segments()
+                .and_then(|mut s| s.next_back())
+                .unwrap_or("custom-model.gguf");
+            let decoded = percent_encoding::percent_decode_str(raw_name).decode_utf8_lossy();
+            let clean_name = decoded
+                .rsplit(['/', '\\', ':'])
+                .next()
+                .filter(|n| !n.is_empty())
+                .unwrap_or("custom-model.gguf");
+            let final_name = if clean_name.to_ascii_lowercase().ends_with(".gguf") {
+                clean_name.to_owned()
+            } else {
+                format!("{clean_name}.gguf")
+            };
+            let dest = custom_dir.join(&final_name);
+            let app_clone = app.clone();
+            let dest_clone = dest.clone();
+            tokio::task::spawn_blocking(move || {
+                let mut opts = tauri_plugin_fs::OpenOptions::new();
+                opts.read(true);
+                crate::documents::staging::with_url_file(&app_clone, &url, opts, |mut src| {
+                    let mut magic = [0u8; 4];
+                    src.read_exact(&mut magic).map_err(|_| {
+                        crate::error::AppError::Invalid("无法读取所选文件，请确认是有效的 .gguf 模型".into())
+                    })?;
+                    if &magic != b"GGUF" {
+                        return Err(crate::error::AppError::Invalid(
+                            "所选文件不是有效的 GGUF 格式模型（缺少 GGUF 文件头）".into(),
+                        ));
+                    }
+                    let mut out = fs::File::create(&dest_clone)?;
+                    io::Write::write_all(&mut out, &magic)?;
+                    io::copy(&mut src, &mut out)?;
+                    Ok(())
+                })
+                .map_err(|e| e.to_string())
+            })
+            .await
+            .map_err(|_| "导入模型文件意外中断".to_owned())??;
+            dest
+        } else {
+            let p = PathBuf::from(file_path);
+            let mut f = fs::File::open(&p).map_err(|_| "无法打开所选 GGUF 文件，请检查路径或权限")?;
+            let mut magic = [0u8; 4];
+            f.read_exact(&mut magic)
+                .map_err(|_| "所选文件过小或不可读，请选择完整的 .gguf 模型")?;
+            if &magic != b"GGUF" {
+                return Err("所选文件不是有效的 GGUF 模型（缺少 GGUF 文件头）".into());
+            }
+            p
+        };
+
+    if !IS_MOBILE && !engine_installed(&root.join("bin")) {
+        let client = Client::builder()
+            .user_agent("Folio-Translate")
+            .connect_timeout(Duration::from_secs(10))
+            .read_timeout(Duration::from_secs(30))
+            .build()
+            .map_err(|_| "无法准备下载，请重新打开应用后重试")?;
+        llm.process
+            .lock()
+            .unwrap_or_else(|err| err.into_inner())
+            .server = None;
+        install_engine(app, &client, root).await?;
+    }
+
+    let model_bytes = fs::metadata(&resolved_path).map(|m| m.len()).unwrap_or(0);
+    let stem = resolved_path
+        .file_stem()
+        .and_then(|s| s.to_str())
+        .unwrap_or("custom-gguf");
+    let model_id = format!("custom:{stem}");
+
+    progress(app, "starting", 0.0, 0, 0, "正在启动本地推理引擎加载自定义模型...");
+    let health_client = Client::builder()
+        .no_proxy()
+        .timeout(Duration::from_secs(2))
+        .build()
+        .map_err(|_| "无法检查本地大模型是否已启动，请重试")?;
+    start_server_for_path(llm, root, &resolved_path, &model_id, model_bytes, true, android_native)?;
+    if let Err(error) = wait_until_ready(llm, &health_client).await {
+        llm.process
+            .lock()
+            .unwrap_or_else(|err| err.into_inner())
+            .server = None;
+        return Err(format!(
+            "{error}。日志：{}",
+            root.join("llama-server.log").display()
+        ));
+    }
+    Ok(())
 }
 
 #[tauri::command]
@@ -362,28 +593,21 @@ async fn deploy(
     if let Some(notice) = PLATFORM_NOTICE {
         return Err(notice.into());
     }
-    let effective_preset = if IS_MOBILE
+    let android_native = find_android_native_server();
+    if IS_MOBILE
+        && android_native.is_none()
         && !matches!(
             preset,
             LocalLlmPresetId::Qwen3_06b | LocalLlmPresetId::Qwen3_17b
         )
     {
-        if matches!(
-            preset,
-            LocalLlmPresetId::Qwen4b
-                | LocalLlmPresetId::Qwen9b
-                | LocalLlmPresetId::Qwen4_9b
-                | LocalLlmPresetId::Qwen4_35bLite
-        ) {
-            LocalLlmPresetId::Qwen3_17b
-        } else {
-            LocalLlmPresetId::Qwen3_06b
-        }
-    } else {
-        preset
-    };
+        return Err(
+            "当前设备未内置 ARM64 原生引擎，请选择 Qwen3 0.6B / 1.7B，或在 ARM64 安卓真机上运行 Qwen3.5 / Qwen4。"
+                .into(),
+        );
+    }
     let status = llm.status(root);
-    if status.active_model_id == Some(effective_preset) {
+    if status.active_model_id.as_deref() == Some(preset.id()) {
         return Ok(());
     }
     fs::create_dir_all(root).map_err(|_| "无法创建模型文件夹，请检查存储权限后重试")?;
@@ -393,21 +617,24 @@ async fn deploy(
         .read_timeout(Duration::from_secs(30))
         .build()
         .map_err(|_| "无法准备下载，请重新打开应用后重试")?;
-    let use_inprocess = IS_MOBILE
-        || matches!(
-            effective_preset,
+    let use_inprocess = if IS_MOBILE {
+        android_native.is_none()
+    } else {
+        matches!(
+            preset,
             LocalLlmPresetId::Qwen3_06b | LocalLlmPresetId::Qwen3_17b
-        );
-    if !use_inprocess && !engine_installed(&root.join("bin")) {
+        )
+    };
+    if !IS_MOBILE && !use_inprocess && !engine_installed(&root.join("bin")) {
         llm.process
             .lock()
             .unwrap_or_else(|err| err.into_inner())
             .server = None;
         install_engine(app, &client, root).await?;
     }
-    if !effective_preset.cached(root) {
-        let (repo, size, sha) = effective_preset.download();
-        let file = effective_preset.file();
+    if !preset.cached(root) {
+        let (repo, size, sha) = preset.download();
+        let file = preset.file();
         let channels = [
             (
                 format!("https://www.modelscope.cn/models/{repo}/resolve/master/{file}"),
@@ -427,7 +654,7 @@ async fn deploy(
             &client,
             root,
             "model",
-            effective_preset.display_label(),
+            preset.display_label(),
             channels,
             size,
             sha,
@@ -437,7 +664,7 @@ async fn deploy(
         .map_err(|_| "无法保存模型，请检查磁盘空间和存储权限后重试")?;
     }
 
-    progress(app, "starting", 0.0, 0, 0, "正在加载内置大模型到内存...");
+    progress(app, "starting", 0.0, 0, 0, "正在加载本地大模型到内存...");
     if use_inprocess {
         {
             let mut process = llm.process.lock().unwrap_or_else(|err| err.into_inner());
@@ -452,8 +679,8 @@ async fn deploy(
             .map_err(|_| "无法读取本地端口")?
             .port();
         let handle = crate::engines::mobile_llm::spawn_inprocess_server(
-            root.join(effective_preset.file()),
-            effective_preset.id().to_owned(),
+            root.join(preset.file()),
+            preset.id().to_owned(),
             listener,
         )
         .await?;
@@ -464,7 +691,8 @@ async fn deploy(
         }
         process.server = Some(Server {
             backend: ServerBackend::InProcess(handle),
-            preset: effective_preset,
+            model_id: preset.id().to_owned(),
+            model_bytes: preset.download().1,
             port,
             ready: true,
         });
@@ -476,7 +704,15 @@ async fn deploy(
         .timeout(Duration::from_secs(2))
         .build()
         .map_err(|_| "无法检查本地大模型是否已启动，请重新打开应用后重试")?;
-    start_server(llm, root, effective_preset)?;
+    start_server_for_path(
+        llm,
+        root,
+        &root.join(preset.file()),
+        preset.id(),
+        preset.download().1,
+        preset.is_qwen4(),
+        android_native,
+    )?;
     if let Err(error) = wait_until_ready(llm, &health_client).await {
         llm.process
             .lock()
@@ -847,7 +1083,15 @@ fn reserve_local_port() -> io::Result<TcpListener> {
     TcpListener::bind(("127.0.0.1", 0))
 }
 
-fn start_server(llm: &LocalLlm, root: &Path, preset: LocalLlmPresetId) -> Result<(), String> {
+fn start_server_for_path(
+    llm: &LocalLlm,
+    root: &Path,
+    model_path: &Path,
+    model_id: &str,
+    model_bytes: u64,
+    use_jinja: bool,
+    android_native: Option<(PathBuf, PathBuf)>,
+) -> Result<(), String> {
     let mut process = llm.process.lock().unwrap_or_else(|err| err.into_inner());
     if process.exiting {
         return Err("应用正在退出".into());
@@ -858,27 +1102,41 @@ fn start_server(llm: &LocalLlm, root: &Path, preset: LocalLlmPresetId) -> Result
         .local_addr()
         .map_err(|_| "无法读取本地大模型端口，请重试")?
         .port();
-    let bin = root.join("bin");
     let log = fs::File::create(root.join("llama-server.log"))
         .map_err(|_| "无法保存运行日志，请检查磁盘空间和存储权限后重试")?;
-    let mut command = Command::new(bin.join(ENGINE_NAME));
+    let (work_dir, exe_path, is_android_native) = if let Some((lib_dir, server_bin)) = android_native {
+        (lib_dir, server_bin, true)
+    } else {
+        let bin = root.join("bin");
+        let exe = bin.join(ENGINE_NAME);
+        (bin, exe, false)
+    };
+    let mut command = Command::new(&exe_path);
     command
-        .current_dir(&bin)
+        .current_dir(&work_dir)
         .arg("--model")
-        .arg(root.join(preset.file()))
+        .arg(model_path)
         .args([
             "--host",
             "127.0.0.1",
             "--port",
             &port.to_string(),
             "--ctx-size",
-            "4096",
+            if is_android_native { "2048" } else { "4096" },
             "--reasoning",
             "off",
             "--alias",
-            preset.id(),
+            model_id,
         ]);
-    if preset.is_qwen4() {
+    if is_android_native {
+        let threads = std::thread::available_parallelism()
+            .map(|p| (p.get() / 2).clamp(2, 6))
+            .unwrap_or(4);
+        command
+            .env("LD_LIBRARY_PATH", &work_dir)
+            .args(["--threads", &threads.to_string()]);
+    }
+    if use_jinja {
         command.arg("--jinja");
     }
     command
@@ -892,10 +1150,13 @@ fn start_server(llm: &LocalLlm, root: &Path, preset: LocalLlmPresetId) -> Result
         command.creation_flags(CREATE_NO_WINDOW);
     }
     drop(listener);
-    let child = command.spawn().map_err(|_| "无法启动本地大模型，请重试")?;
+    let child = command
+        .spawn()
+        .map_err(|e| format!("无法启动本地推理引擎（{e}），请重试"))?;
     process.server = Some(Server {
         backend: ServerBackend::Child(child),
-        preset,
+        model_id: model_id.to_owned(),
+        model_bytes,
         port,
         ready: false,
     });

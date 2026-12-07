@@ -97,6 +97,7 @@ jobs:
       - run: npm run tauri -- android init --ci --skip-targets-install --config src-tauri/tauri.mobile.conf.json
       - run: npm run tauri -- icon src-tauri/icons/icon.png
       - run: python3 scripts/configure-android.py
+      - run: python3 scripts/bundle-android-llama.py
       - run: npm run tauri -- android build --ci --target aarch64 --target x86_64 --apk --config src-tauri/tauri.mobile.conf.json
       - name: Sign APK (v2/v3) and verify 16KB page alignment
         run: |

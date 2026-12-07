@@ -222,6 +222,8 @@ export type LocalLlmPresetId =
 export interface LocalLlmStatus {
   installed: boolean;
   running: boolean;
+  nativeEngine?: boolean;
+  cachedModels?: string[];
   activeModelId?: string;
   baseUrl?: string;
   modelFileBytes?: number;

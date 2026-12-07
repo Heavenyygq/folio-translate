@@ -6,10 +6,12 @@ import {
   Download,
   Eye,
   EyeOff,
+  FolderOpen,
   Loader2,
   LogIn,
   LogOut,
   Palette,
+  Play,
   Square,
   Trash2,
   Wifi,
@@ -25,10 +27,13 @@ import type {
 } from "@/types/ipc";
 import {
   clearTranslationCache,
+  deleteLocalLlmModel,
+  deployCustomLocalLlm,
   deployLocalLlm,
   disconnectChatgptOAuth,
   getCacheStats,
   getLocalLlmStatus,
+  pickLocalGgufFile,
   saveAppConfig,
   startChatgptOAuth,
   stopLocalLlm,
@@ -52,20 +57,42 @@ const MOBILE_PROVIDERS: { id: ProviderKind; label: string; badge?: string }[] = 
 const MOBILE_LOCAL_MODELS: {
   id: LocalLlmPresetId;
   label: string;
+  tag?: string;
   size: string;
   desc: string;
 }[] = [
   {
-    id: "qwen3-0.6b",
-    label: "Qwen3 0.6B · 极速",
-    size: "378 MB",
-    desc: "低内存流畅，文档与快译秒出",
+    id: "qwen4-9b",
+    label: "Qwen4 9B 轻量版",
+    tag: "Qwen4",
+    size: "3.05 GB",
+    desc: "社区剪枝 MoE · 12G+ 旗舰机直跑",
+  },
+  {
+    id: "qwen3.5-4b",
+    label: "Qwen3.5 4B",
+    tag: "高质",
+    size: "2.55 GB",
+    desc: "学术长句精翻 · 12G 手机推荐",
+  },
+  {
+    id: "qwen3.5-2b",
+    label: "Qwen3.5 2B",
+    tag: "推荐",
+    size: "1.22 GB",
+    desc: "最新轻快主力 · 8G 手机流畅",
   },
   {
     id: "qwen3-1.7b",
-    label: "Qwen3 1.7B · 高质",
+    label: "Qwen3 1.7B",
     size: "1.03 GB",
-    desc: "8GB+ 推荐，长文译文更自然",
+    desc: "经典双语 · 8G 手机均衡",
+  },
+  {
+    id: "qwen3-0.6b",
+    label: "Qwen3 0.6B",
+    size: "378 MB",
+    desc: "极速小巧 · 6G 低内存秒开",
   },
 ];
 
@@ -118,9 +145,9 @@ export function MobileSettingsTab({
   const [cacheStats, setCacheStats] = useState<CacheStats | null>(null);
   const [clearingCache, setClearingCache] = useState(false);
 
-  // Built-in On-Device Qwen3 GGUF LLM state
+  // Built-in On-Device Local LLM state (ARM64 native llama.cpp + candle fallback)
   const [localStatus, setLocalStatus] = useState<LocalLlmStatus | null>(null);
-  const [selectedLocalPreset, setSelectedLocalPreset] = useState<LocalLlmPresetId>("qwen3-0.6b");
+  const [selectedLocalPreset, setSelectedLocalPreset] = useState<LocalLlmPresetId>("qwen3.5-2b");
   const [localProgress, setLocalProgress] = useState<LocalLlmProgressEvent | null>(null);
   const [localBusy, setLocalBusy] = useState(false);
   const [localError, setLocalError] = useState<string | null>(null);
@@ -134,8 +161,13 @@ export function MobileSettingsTab({
     void getLocalLlmStatus()
       .then((st) => {
         setLocalStatus(st);
-        if (st.activeModelId === "qwen3-1.7b" || st.activeModelId === "qwen3-0.6b") {
-          setSelectedLocalPreset(st.activeModelId);
+        if (
+          st.activeModelId &&
+          MOBILE_LOCAL_MODELS.some((m) => m.id === st.activeModelId)
+        ) {
+          setSelectedLocalPreset(st.activeModelId as LocalLlmPresetId);
+        } else if (st.nativeEngine === false) {
+          setSelectedLocalPreset("qwen3-0.6b");
         }
       })
       .catch(() => {});
@@ -191,8 +223,61 @@ export function MobileSettingsTab({
     try {
       const st = await stopLocalLlm();
       setLocalStatus(st);
-      onToast("已停止内置模型并释放内存");
+      onToast("已停止本地模型并释放内存");
     } catch (err) {
+      setLocalError(err instanceof Error ? err.message : String(err));
+    } finally {
+      setLocalBusy(false);
+    }
+  }
+
+  async function handleDeleteCachedModel(preset: LocalLlmPresetId) {
+    setLocalBusy(true);
+    setLocalError(null);
+    try {
+      const st = await deleteLocalLlmModel(preset);
+      setLocalStatus(st);
+      onToast("已删除缓存模型并释放空间");
+    } catch (err) {
+      setLocalError(err instanceof Error ? err.message : String(err));
+    } finally {
+      setLocalBusy(false);
+    }
+  }
+
+  async function handleImportCustomGguf() {
+    setLocalError(null);
+    const picked = await pickLocalGgufFile();
+    if (!picked) return;
+    setLocalBusy(true);
+    setLocalProgress({
+      stage: "model",
+      percent: 12,
+      downloadedBytes: 0,
+      totalBytes: 0,
+      message: "正在导入并加载本地 GGUF 模型...",
+    });
+    try {
+      const st = await deployCustomLocalLlm(picked);
+      setLocalStatus(st);
+      setLocalProgress(null);
+      if (st.baseUrl) {
+        const next: AppConfig = {
+          ...draft,
+          activeProvider: "local_openai",
+          credentials: {
+            ...draft.credentials,
+            localBaseUrl: st.baseUrl,
+            localModel: st.activeModelId ?? "custom-gguf",
+          },
+        };
+        const saved = await saveAppConfig(next);
+        setDraft(saved);
+        onConfigSaved(saved);
+      }
+      onToast("自定义本地 GGUF 模型已启动");
+    } catch (err) {
+      setLocalProgress(null);
       setLocalError(err instanceof Error ? err.message : String(err));
     } finally {
       setLocalBusy(false);
@@ -350,18 +435,24 @@ export function MobileSettingsTab({
                   <Cpu className="h-4.5 w-4.5 shrink-0 text-[var(--m3-primary)]" />
                   <div>
                     <div className="text-[0.875rem] font-medium text-[var(--m3-on-surface)]">
-                      本地离线模型
+                      手机本地模型部署
                     </div>
-                    <div className="text-[0.75rem] text-[var(--m3-on-surface-variant)]">
+                    <div className="text-[0.72rem] text-[var(--m3-on-surface-variant)]">
                       {localStatus?.running
                         ? `运行中 · ${localStatus.activeModelId ?? selectedLocalPreset}`
-                        : "下载后可断网翻译文档与文本"}
+                        : localStatus?.nativeEngine !== false
+                          ? "内置 ARM64 llama.cpp · 免 Root 断网直跑"
+                          : "内置端侧引擎 · 下载后断网可用"}
                     </div>
                   </div>
                 </div>
-                {localStatus?.running && (
+                {localStatus?.running ? (
                   <span className="shrink-0 rounded-full bg-[var(--m3-tertiary-container)] px-2 py-0.5 text-[11px] font-semibold text-[var(--m3-on-tertiary-container)]">
                     运行中
+                  </span>
+                ) : (
+                  <span className="shrink-0 rounded-full bg-[var(--m3-secondary-container)] px-2 py-0.5 text-[10.5px] font-semibold text-[var(--m3-on-secondary-container)]">
+                    {localStatus?.nativeEngine !== false ? "ARM64 加速" : "离线引擎"}
                   </span>
                 )}
               </div>
@@ -369,27 +460,60 @@ export function MobileSettingsTab({
               <div className="space-y-2">
                 {MOBILE_LOCAL_MODELS.map((m) => {
                   const active = selectedLocalPreset === m.id;
+                  const isCached = localStatus?.cachedModels?.includes(m.id) ?? false;
+                  const isRunningThis = localStatus?.running && localStatus.activeModelId === m.id;
                   return (
-                    <button
+                    <div
                       key={m.id}
-                      type="button"
-                      disabled={localBusy}
-                      onClick={() => setSelectedLocalPreset(m.id)}
                       className={cn(
-                        "flex w-full items-center justify-between rounded-2xl px-3.5 py-2.5 text-left transition-colors cursor-pointer",
+                        "flex items-center gap-1.5 rounded-2xl px-3 py-2.5 transition-colors",
                         active
                           ? "bg-[var(--m3-secondary-container)] text-[var(--m3-on-secondary-container)]"
                           : "bg-[var(--m3-surface-container-low)] text-[var(--m3-on-surface)]"
                       )}
                     >
-                      <div className="min-w-0 pr-2">
-                        <div className="text-[13.5px] font-medium">{m.label}</div>
-                        <div className="mt-0.5 text-[11.5px] opacity-75">{m.desc}</div>
-                      </div>
-                      <span className="shrink-0 rounded-lg bg-[var(--m3-surface-container-lowest)] px-2 py-1 text-[11.5px] font-semibold text-[var(--m3-on-surface-variant)] tabular-nums">
-                        {m.size}
-                      </span>
-                    </button>
+                      <button
+                        type="button"
+                        disabled={localBusy}
+                        onClick={() => setSelectedLocalPreset(m.id)}
+                        className="flex min-w-0 flex-1 items-center justify-between gap-2 text-left cursor-pointer"
+                      >
+                        <div className="min-w-0">
+                          <div className="flex flex-wrap items-center gap-1.5">
+                            <span className="text-[0.84rem] font-medium">{m.label}</span>
+                            {m.tag && (
+                              <span className="rounded-md bg-[var(--m3-primary)]/14 px-1.5 py-0.5 text-[10px] font-semibold text-[var(--m3-primary)]">
+                                {m.tag}
+                              </span>
+                            )}
+                            {isRunningThis ? (
+                              <span className="rounded-md bg-[var(--m3-tertiary-container)] px-1.5 py-0.5 text-[10px] font-semibold text-[var(--m3-on-tertiary-container)]">
+                                运行中
+                              </span>
+                            ) : isCached ? (
+                              <span className="rounded-md bg-[var(--m3-tertiary-container)]/80 px-1.5 py-0.5 text-[10px] font-semibold text-[var(--m3-on-tertiary-container)]">
+                                已下载
+                              </span>
+                            ) : null}
+                          </div>
+                          <div className="mt-0.5 text-[0.72rem] opacity-75">{m.desc}</div>
+                        </div>
+                        <span className="shrink-0 rounded-lg bg-[var(--m3-surface-container-lowest)] px-2 py-1 text-[0.7rem] font-semibold text-[var(--m3-on-surface-variant)] tabular-nums">
+                          {m.size}
+                        </span>
+                      </button>
+                      {isCached && (
+                        <button
+                          type="button"
+                          disabled={localBusy}
+                          onClick={() => void handleDeleteCachedModel(m.id)}
+                          aria-label={`删除 ${m.label}`}
+                          className="flex h-8 w-8 shrink-0 items-center justify-center rounded-xl text-[var(--m3-on-surface-variant)] active:bg-[var(--m3-error-container)] active:text-[var(--m3-on-error-container)] cursor-pointer"
+                        >
+                          <Trash2 className="h-3.5 w-3.5" />
+                        </button>
+                      )}
+                    </div>
                   );
                 })}
               </div>
@@ -419,7 +543,7 @@ export function MobileSettingsTab({
               )}
 
               {localError && (
-                <div className="rounded-xl bg-[var(--m3-error-container)] px-3 py-2 text-[12px] text-[var(--m3-on-error-container)]">
+                <div className="rounded-xl bg-[var(--m3-error-container)] px-3 py-2 text-[12px] leading-relaxed text-[var(--m3-on-error-container)]">
                   {localError}
                 </div>
               )}
@@ -429,25 +553,29 @@ export function MobileSettingsTab({
                   type="button"
                   disabled={localBusy}
                   onClick={() => void handleDeployMobileLocalLlm(selectedLocalPreset)}
-                  className="flex h-11 flex-1 items-center justify-center gap-1.5 rounded-full bg-[var(--m3-primary)] px-4 text-[13.5px] font-medium text-[var(--m3-on-primary)] disabled:opacity-50 active:opacity-90 cursor-pointer"
+                  className="m3-press flex min-h-[44px] flex-1 items-center justify-center gap-1.5 rounded-full bg-[var(--m3-primary)] px-4 text-[0.84rem] font-medium text-[var(--m3-on-primary)] disabled:opacity-50 cursor-pointer"
                 >
                   {localBusy ? (
                     <Loader2 className="h-4 w-4 animate-spin" />
+                  ) : localStatus?.cachedModels?.includes(selectedLocalPreset) ? (
+                    <Play className="h-4 w-4" />
                   ) : (
                     <Download className="h-4 w-4" />
                   )}
                   {localBusy
                     ? "部署中..."
                     : localStatus?.running && localStatus.activeModelId === selectedLocalPreset
-                      ? "重新加载"
-                      : "下载并启动"}
+                      ? "运行中 · 重启"
+                      : localStatus?.cachedModels?.includes(selectedLocalPreset)
+                        ? "立即启动"
+                        : "下载并启动"}
                 </button>
                 {localStatus?.running && (
                   <button
                     type="button"
                     disabled={localBusy}
                     onClick={() => void handleStopMobileLocalLlm()}
-                    className="inline-flex h-11 items-center justify-center gap-1 rounded-full bg-[var(--m3-error-container)] px-4 text-[13px] font-medium text-[var(--m3-on-error-container)] cursor-pointer"
+                    className="m3-press inline-flex min-h-[44px] items-center justify-center gap-1 rounded-full bg-[var(--m3-error-container)] px-4 text-[0.8125rem] font-medium text-[var(--m3-on-error-container)] cursor-pointer"
                   >
                     <Square className="h-3.5 w-3.5" />
                     停止
@@ -455,23 +583,47 @@ export function MobileSettingsTab({
                 )}
               </div>
 
-              <div className="border-t border-[var(--m3-outline-variant)]/40 pt-2.5">
-                <div className="mb-1.5 text-[11.5px] text-[var(--m3-on-surface-variant)]">
-                  或填写局域网电脑 Ollama / LM Studio 地址
+              <button
+                type="button"
+                disabled={localBusy}
+                onClick={() => void handleImportCustomGguf()}
+                className="m3-press flex min-h-[40px] w-full items-center justify-center gap-1.5 rounded-xl border border-[var(--m3-outline-variant)] bg-[var(--m3-surface-container-low)] px-3 text-[0.8rem] font-medium text-[var(--m3-on-surface)] disabled:opacity-50 cursor-pointer"
+              >
+                <FolderOpen className="h-4 w-4 text-[var(--m3-primary)]" />
+                导入手机本地 .gguf 模型直接运行
+              </button>
+
+              <details className="border-t border-[var(--m3-outline-variant)]/40 pt-2.5">
+                <summary className="cursor-pointer text-[0.75rem] font-medium text-[var(--m3-on-surface-variant)] select-none">
+                  高级：连接局域网电脑 Ollama / LM Studio
+                </summary>
+                <div className="mt-2 space-y-2">
+                  <input
+                    type="text"
+                    value={draft.credentials.localBaseUrl ?? ""}
+                    onChange={(e) =>
+                      setDraft({
+                        ...draft,
+                        credentials: { ...draft.credentials, localBaseUrl: e.target.value },
+                      })
+                    }
+                    placeholder="http://192.168.x.x:11434/v1"
+                    className="h-10 w-full rounded-xl border border-[var(--m3-outline-variant)] bg-[var(--m3-surface-container-low)] px-3 text-[0.84rem] text-[var(--m3-on-surface)] focus:border-[var(--m3-primary)] focus:outline-none"
+                  />
+                  <input
+                    type="text"
+                    value={draft.credentials.localModel ?? ""}
+                    onChange={(e) =>
+                      setDraft({
+                        ...draft,
+                        credentials: { ...draft.credentials, localModel: e.target.value },
+                      })
+                    }
+                    placeholder="模型名，如 qwen4-9b / qwen3.5:4b"
+                    className="h-10 w-full rounded-xl border border-[var(--m3-outline-variant)] bg-[var(--m3-surface-container-low)] px-3 text-[0.84rem] text-[var(--m3-on-surface)] focus:border-[var(--m3-primary)] focus:outline-none"
+                  />
                 </div>
-                <input
-                  type="text"
-                  value={draft.credentials.localBaseUrl ?? ""}
-                  onChange={(e) =>
-                    setDraft({
-                      ...draft,
-                      credentials: { ...draft.credentials, localBaseUrl: e.target.value },
-                    })
-                  }
-                  placeholder="http://127.0.0.1:18434/v1"
-                  className="h-10 w-full rounded-xl border border-[var(--m3-outline-variant)] bg-[var(--m3-surface-container-low)] px-3 text-[13.5px] text-[var(--m3-on-surface)] focus:border-[var(--m3-primary)] focus:outline-none"
-                />
-              </div>
+              </details>
             </div>
           )}
 
@@ -776,14 +928,14 @@ export function MobileSettingsTab({
             <div className="mb-2 text-[0.8rem] font-medium text-[var(--m3-on-surface-variant)]">
               字体
             </div>
-            <div className="no-scrollbar flex gap-2 overflow-x-auto pb-0.5">
+            <div className="flex flex-wrap gap-2 pb-0.5">
               {FONT_PRESETS.map((fp) => (
                 <button
                   key={fp.id}
                   type="button"
                   onClick={() => onAppearanceChange({ ...appearance, fontPreset: fp.id })}
                   className={cn(
-                    "shrink-0 rounded-lg px-3.5 py-1.5 text-[12.5px] font-medium cursor-pointer",
+                    "rounded-lg px-3 py-1.5 text-[0.78rem] font-medium cursor-pointer",
                     (appearance.fontPreset ?? "rounded") === fp.id
                       ? "bg-[var(--m3-secondary-container)] text-[var(--m3-on-secondary-container)]"
                       : "border border-[var(--m3-outline-variant)] text-[var(--m3-on-surface-variant)]"

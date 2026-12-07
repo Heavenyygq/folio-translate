@@ -68,6 +68,8 @@ pub fn run() {
             commands::clear_translation_cache,
             local_llm::get_local_llm_status,
             local_llm::deploy_local_llm,
+            local_llm::deploy_custom_local_llm,
+            local_llm::delete_local_llm_model,
             local_llm::stop_local_llm,
         ])
         .build(tauri::generate_context!())

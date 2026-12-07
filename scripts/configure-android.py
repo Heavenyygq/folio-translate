@@ -22,6 +22,14 @@ else:
     if count != 1:
         raise SystemExit(f"Expected one android block in {gradle}")
 
+if "useLegacyPackaging" not in source:
+    source = re.sub(
+        r"(?m)^android \{$",
+        "android {\n    packaging {\n        jniLibs {\n            useLegacyPackaging = true\n        }\n    }",
+        source,
+        count=1,
+    )
+
 gradle.write_text(source, encoding="utf-8")
 
 # 1. Patch AndroidManifest.xml for modern full-screen phones (20:9 / 21:9 / foldables, no TV leanback letterboxing)
@@ -32,13 +40,21 @@ manifest_src = manifest.read_text(encoding="utf-8")
 manifest_src = re.sub(r'(?m)^\s*<category android:name="android\.intent\.category\.LEANBACK_LAUNCHER"\s*/>\s*\n?', "", manifest_src)
 manifest_src = re.sub(r'(?m)^\s*<uses-feature android:name="android\.software\.leanback"[^>]*/>\s*\n?', "", manifest_src)
 
-# Ensure android.max_aspect meta-data exists inside <application>
-if "android.max_aspect" not in manifest_src:
+# Ensure android.max_aspect meta-data, extractNativeLibs="true" (for bundled llama-server), and largeHeap="true"
+app_attrs = []
+if "resizeableActivity" not in manifest_src:
+    app_attrs.append('        android:resizeableActivity="true"')
+if "extractNativeLibs" not in manifest_src:
+    app_attrs.append('        android:extractNativeLibs="true"')
+if "largeHeap" not in manifest_src:
+    app_attrs.append('        android:largeHeap="true"')
+if app_attrs:
     manifest_src = manifest_src.replace(
         "<application",
-        "<application\n        android:resizeableActivity=\"true\"" if "resizeableActivity" not in manifest_src else "<application",
+        "<application\n" + "\n".join(app_attrs),
         1,
     )
+if "android.max_aspect" not in manifest_src:
     manifest_src = re.sub(
         r"(<application[^>]*>)",
         r'\1\n        <meta-data android:name="android.max_aspect" android:value="2.8" />',
@@ -72,6 +88,7 @@ main_activity_kt = f"""package {pkg_name}
 import android.graphics.Color
 import android.os.Build
 import android.os.Bundle
+import android.system.Os
 import android.view.View
 import android.view.ViewGroup
 import android.view.WindowManager
@@ -93,6 +110,9 @@ class MainActivity : TauriActivity() {{
   private var lastRootBackAt = 0L
 
   override fun onCreate(savedInstanceState: Bundle?) {{
+    try {{
+      Os.setenv("FOLIO_ANDROID_NATIVE_LIB_DIR", applicationInfo.nativeLibraryDir, true)
+    }} catch (_: Throwable) {{}}
     enableEdgeToEdge(
       statusBarStyle = SystemBarStyle.auto(Color.TRANSPARENT, Color.TRANSPARENT),
       navigationBarStyle = SystemBarStyle.auto(Color.TRANSPARENT, Color.TRANSPARENT),

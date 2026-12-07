@@ -335,6 +335,45 @@ export async function stopLocalLlm(): Promise<LocalLlmStatus> {
   return invoke<LocalLlmStatus>("stop_local_llm");
 }
 
+export async function deleteLocalLlmModel(presetId: LocalLlmPresetId): Promise<LocalLlmStatus> {
+  if (!isTauriRuntime()) {
+    return {
+      installed: false,
+      running: false,
+      cachedModels: [],
+      message: "已删除缓存模型（演示模式）",
+    };
+  }
+  return invoke<LocalLlmStatus>("delete_local_llm_model", { presetId });
+}
+
+export async function pickLocalGgufFile(): Promise<string | null> {
+  if (!isTauriRuntime()) {
+    return null;
+  }
+  const selected = await open({
+    multiple: false,
+    title: "选择本地 GGUF 模型文件",
+    filters: [{ name: "GGUF 模型", extensions: ["gguf"] }],
+  });
+  if (Array.isArray(selected)) return selected[0] ?? null;
+  return selected;
+}
+
+export async function deployCustomLocalLlm(filePath: string): Promise<LocalLlmStatus> {
+  if (!isTauriRuntime()) {
+    return {
+      installed: true,
+      running: true,
+      nativeEngine: true,
+      activeModelId: "custom:demo",
+      baseUrl: "http://127.0.0.1:18434/v1",
+      message: "自定义 GGUF 模型已启动（演示模式）",
+    };
+  }
+  return invoke<LocalLlmStatus>("deploy_custom_local_llm", { filePath });
+}
+
 export async function subscribeLocalLlmEvents(
   onProgress: (ev: LocalLlmProgressEvent) => void
 ): Promise<() => void> {
