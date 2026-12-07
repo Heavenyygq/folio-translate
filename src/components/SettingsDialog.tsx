@@ -23,6 +23,7 @@ import {
   Square,
   Trash2,
   X,
+  Zap,
 } from "lucide-react";
 import type {
   AppConfig,
@@ -32,6 +33,9 @@ import type {
   LocalLlmPresetId,
   LocalLlmProgressEvent,
   LocalLlmStatus,
+  NmtPairId,
+  NmtProgressEvent,
+  NmtStatus,
   ProviderHealth,
   ProviderKind,
   ReasoningEffort,
@@ -43,13 +47,16 @@ import {
   clearDocTempCache,
   clearTranslationCache,
   deleteLocalLlmItem,
+  deleteNmtPair,
   deployCustomLocalLlm,
   deployLocalLlm,
   detectDeviceProfile,
   detectEngines,
   disconnectChatgptOAuth,
+  downloadNmtPair,
   getCacheStats,
   getLocalLlmStatus,
+  getNmtStatus,
   getStorageOverview,
   installBabeldoc,
   isMobileRuntime,
@@ -61,6 +68,7 @@ import {
   startChatgptOAuth,
   stopLocalLlm,
   subscribeLocalLlmEvents,
+  subscribeNmtEvents,
   testProviderConnection,
 } from "@/lib/ipc";
 import { cn, formatBytes } from "@/lib/utils";
@@ -484,6 +492,10 @@ export function SettingsDialog({
   const [storageOverview, setStorageOverview] = useState<StorageOverview | null>(null);
   const [pendingDirMove, setPendingDirMove] = useState<string | null>(null);
   const [storageBusy, setStorageBusy] = useState(false);
+  const [nmtStatus, setNmtStatus] = useState<NmtStatus | null>(null);
+  const [nmtBusyPair, setNmtBusyPair] = useState<NmtPairId | null>(null);
+  const [nmtProgress, setNmtProgress] = useState<NmtProgressEvent | null>(null);
+  const [nmtError, setNmtError] = useState<string | null>(null);
 
   useEffect(() => {
     if (!open) return;
@@ -497,6 +509,7 @@ export function SettingsDialog({
     setPendingDirMove(null);
     void detectEngines().then(setEngines);
     void getCacheStats().then(setCacheStats);
+    void getNmtStatus().then(setNmtStatus).catch(() => {});
     void getStorageOverview().then(setStorageOverview).catch(() => {});
     void detectDeviceProfile().then(setDeviceProfile).catch(() => {});
     void getLocalLlmStatus().then((st) => {
@@ -509,10 +522,17 @@ export function SettingsDialog({
       }
     });
     let unlisten: (() => void) | undefined;
+    let unlistenNmt: (() => void) | undefined;
     void subscribeLocalLlmEvents((ev) => setLocalLlmProgress(ev)).then((fn) => {
       unlisten = fn;
     });
-    return () => unlisten?.();
+    void subscribeNmtEvents((ev) => setNmtProgress(ev)).then((fn) => {
+      unlistenNmt = fn;
+    });
+    return () => {
+      unlisten?.();
+      unlistenNmt?.();
+    };
   }, [open, config]);
 
   async function handleSave() {
@@ -1968,6 +1988,122 @@ export function SettingsDialog({
               </div>
               )}
 
+              {/* Tiered Hybrid NMT (Q8_0 Marian in-process + LLM confidence escalation) */}
+              <div className="space-y-3 py-4">
+                <div className="flex items-center justify-between gap-3">
+                  <div>
+                    <div className="flex items-center gap-2 text-[15px] font-semibold text-ink">
+                      <Zap className="h-4 w-4 text-lapis" strokeWidth={1.8} />
+                      极速混合翻译（本地 Q8 NMT + 难句 AI 精翻）
+                    </div>
+                    <p className="mt-0.5 text-[12.5px] text-ink-muted">
+                      80–90% 常规段落由本地 85 MB 专用引擎毫秒秒译；低置信度/复杂长难句自动升级交由当前 AI 模型精翻。
+                    </p>
+                  </div>
+                  <label className="inline-flex shrink-0 items-center gap-2 text-[13px] font-medium text-ink cursor-pointer">
+                    <input
+                      type="checkbox"
+                      checked={draft.enableHybridNmt !== false}
+                      onChange={(e) =>
+                        setDraft({ ...draft, enableHybridNmt: e.target.checked })
+                      }
+                      className="h-4 w-4 accent-lapis cursor-pointer"
+                    />
+                    启用
+                  </label>
+                </div>
+
+                {nmtStatus && (
+                  <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+                    {nmtStatus.pairs.map((p) => {
+                      const busy = nmtBusyPair === p.id;
+                      return (
+                        <div
+                          key={p.id}
+                          className="flex items-center justify-between gap-2 rounded-xl border border-rule bg-sheet/75 px-3 py-2.5"
+                        >
+                          <div className="min-w-0">
+                            <div className="truncate text-[13px] font-semibold text-ink">
+                              {p.label}
+                            </div>
+                            <div className="text-[11.5px] text-ink-muted tabular-nums">
+                              {p.installed
+                                ? `已就绪 · ${formatBytes(p.sizeBytes)}`
+                                : `量化后约 ${formatBytes(p.estimatedDownloadBytes)} · 零 API 消耗`}
+                            </div>
+                          </div>
+                          {p.installed ? (
+                            <Button
+                              variant="ghost"
+                              size="sm"
+                              disabled={nmtBusyPair !== null}
+                              onClick={async () => {
+                                setNmtBusyPair(p.id);
+                                setNmtError(null);
+                                try {
+                                  const next = await deleteNmtPair(p.id);
+                                  setNmtStatus(next);
+                                  void getStorageOverview().then(setStorageOverview).catch(() => {});
+                                } finally {
+                                  setNmtBusyPair(null);
+                                }
+                              }}
+                            >
+                              <Trash2 className="h-3.5 w-3.5" />
+                              删除
+                            </Button>
+                          ) : (
+                            <Button
+                              variant="outline"
+                              size="sm"
+                              disabled={nmtBusyPair !== null}
+                              onClick={async () => {
+                                setNmtBusyPair(p.id);
+                                setNmtError(null);
+                                try {
+                                  const next = await downloadNmtPair(p.id);
+                                  setNmtStatus(next);
+                                  setNmtProgress(null);
+                                  void getStorageOverview().then(setStorageOverview).catch(() => {});
+                                } catch (err) {
+                                  setNmtError(err instanceof Error ? err.message : String(err));
+                                } finally {
+                                  setNmtBusyPair(null);
+                                }
+                              }}
+                            >
+                              {busy ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Download className="h-3.5 w-3.5" />}
+                              {busy ? "安装中..." : "下载"}
+                            </Button>
+                          )}
+                        </div>
+                      );
+                    })}
+                  </div>
+                )}
+
+                {nmtProgress && nmtBusyPair && (
+                  <div className="space-y-1 rounded-xl border border-lapis-rule bg-lapis-tint/45 px-3 py-2 text-[12px]">
+                    <div className="flex items-center justify-between gap-2 font-medium text-ink">
+                      <span className="truncate">{nmtProgress.message}</span>
+                      <span className="tabular-nums text-lapis">{Math.round(nmtProgress.percent)}%</span>
+                    </div>
+                    <div className="h-1.5 w-full overflow-hidden rounded-full bg-sheet">
+                      <div
+                        className="h-full rounded-full bg-lapis transition-[width] duration-200"
+                        style={{ width: `${Math.max(4, Math.min(100, nmtProgress.percent))}%` }}
+                      />
+                    </div>
+                  </div>
+                )}
+
+                {nmtError && (
+                  <div className="rounded-lg border border-vermilion-rule bg-vermilion-tint px-3 py-2 text-[12px] text-vermilion">
+                    {nmtError}
+                  </div>
+                )}
+              </div>
+
               <div className="py-4">
                 <div className="mb-2.5 text-[15px] font-semibold text-ink">温和限速节奏</div>
                 <div
@@ -2090,6 +2226,12 @@ export function SettingsDialog({
                                   void handleClearCache().then(() =>
                                     getStorageOverview().then(setStorageOverview)
                                   );
+                                } else if (item.kind === "nmt") {
+                                  const pairId = item.id.replace(/^nmt:/, "") as NmtPairId;
+                                  void deleteNmtPair(pairId).then((st) => {
+                                    setNmtStatus(st);
+                                    void getStorageOverview().then(setStorageOverview);
+                                  });
                                 } else if (
                                   item.kind === "preset" ||
                                   item.kind === "part" ||

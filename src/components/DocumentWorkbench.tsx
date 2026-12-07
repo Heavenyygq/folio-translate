@@ -37,6 +37,7 @@ import {
   isTauriRuntime,
   pickDocumentFile,
   pickImageFile,
+  prioritizeDocumentPage,
 } from "@/lib/ipc";
 import { convertFileSrc } from "@tauri-apps/api/core";
 import { getCurrentWebview } from "@tauri-apps/api/webview";
@@ -61,6 +62,9 @@ import {
 
 const PdfPreview = lazy(() =>
   import("@/components/preview/PdfPreview").then((m) => ({ default: m.PdfPreview }))
+);
+const PdfOverlayPreview = lazy(() =>
+  import("@/components/preview/PdfOverlayPreview").then((m) => ({ default: m.PdfOverlayPreview }))
 );
 const DocxPreview = lazy(() =>
   import("@/components/preview/DocxPreview").then((m) => ({ default: m.DocxPreview }))
@@ -165,6 +169,7 @@ export function DocumentWorkbench({
   onOpenSettings,
   onStepChange,
   focusedJob = null,
+  streamingArtifact = null,
   onStartJob,
   onCancelJob,
   onClearFocusedJob,
@@ -178,6 +183,7 @@ export function DocumentWorkbench({
   onOpenSettings: () => void;
   onStepChange?: (step: 1 | 2 | 3) => void;
   focusedJob?: ActiveDocumentJob | null;
+  streamingArtifact?: BilingualDocumentArtifact | null;
   onStartJob: (req: DocumentTranslateRequest, meta: DocumentMeta) => Promise<ActiveDocumentJob>;
   onCancelJob: (jobId: string) => Promise<void>;
   onClearFocusedJob?: () => void;
@@ -221,6 +227,8 @@ export function DocumentWorkbench({
   const readerScrollRef = useRef<HTMLDivElement | null>(null);
 
   const activeJobId = focusedJob?.jobId ?? null;
+  const activeArtifact = artifact ?? streamingArtifact;
+  const isStreaming = Boolean(!artifact && streamingArtifact);
   const progress = startingProgress ?? (focusedJob && !focusedJob.error ? focusedJob.progress : null);
   const displayMeta = focusedJob?.meta ?? selectedMeta;
 
@@ -228,7 +236,7 @@ export function DocumentWorkbench({
     setToast(msg);
   }
 
-  const currentStep: 1 | 2 | 3 = artifact ? 3 : displayMeta ? 2 : 1;
+  const currentStep: 1 | 2 | 3 = activeArtifact ? 3 : displayMeta ? 2 : 1;
 
   useEffect(() => {
     onStepChange?.(currentStep);
@@ -306,8 +314,19 @@ export function DocumentWorkbench({
     return () => window.clearInterval(timer);
   }, [focusedJob?.jobId, focusedJob?.startedAt, Boolean(progress)]);
 
+  const usesDecoupledPdfOverlay =
+    Boolean(activeArtifact) &&
+    activeArtifact?.meta.format === "pdf" &&
+    !activeArtifact.translatedMonoPath &&
+    isTauriRuntime() &&
+    !activeArtifact.jobId.startsWith("demo-") &&
+    Boolean(activeArtifact.segments.some((s) => Array.isArray(s.bbox) && s.bbox.length === 4));
+
   useEffect(() => {
-    if (!artifact) return;
+    if (!artifact || usesDecoupledPdfOverlay) {
+      setComposed(null);
+      return;
+    }
     let cancelled = false;
     setComposing(true);
     setError(null);
@@ -328,7 +347,7 @@ export function DocumentWorkbench({
     return () => {
       cancelled = true;
     };
-  }, [artifact, layoutMode, order]);
+  }, [artifact, usesDecoupledPdfOverlay, layoutMode, order]);
 
   useEffect(() => {
     if (!toast) return;
@@ -363,7 +382,7 @@ export function DocumentWorkbench({
 
   // Keyboard shortcuts in Step 3: 1-4 switch layout, S swaps order
   useEffect(() => {
-    if (currentStep !== 3 || !artifact) return;
+    if (currentStep !== 3 || !activeArtifact) return;
     function onKeyDown(e: KeyboardEvent) {
       const target = e.target as HTMLElement | null;
       if (
@@ -400,7 +419,7 @@ export function DocumentWorkbench({
     }
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, [currentStep, artifact, layoutMode, order]);
+  }, [currentStep, activeArtifact, layoutMode, order]);
 
   const orderDescription = useMemo(() => {
     if (layoutMode === "side_by_side") {
@@ -431,9 +450,9 @@ export function DocumentWorkbench({
   }, [layoutMode, order]);
 
   const pageToc = useMemo(() => {
-    if (!artifact) return [];
+    if (!activeArtifact) return [];
     const seen = new Map<number, string>();
-    for (const seg of artifact.segments) {
+    for (const seg of activeArtifact.segments) {
       if (!seen.has(seg.pageIndex)) {
         seen.set(seg.pageIndex, seg.targetText || seg.sourceText);
       }
@@ -441,7 +460,7 @@ export function DocumentWorkbench({
     return Array.from(seen.entries())
       .sort((a, b) => a[0] - b[0])
       .map(([pageIndex, title]) => ({ pageIndex, title }));
-  }, [artifact]);
+  }, [activeArtifact]);
 
   const activeLayoutTitle =
     LAYOUT_CARDS.find((c) => c.id === layoutMode)?.title ?? "双语排版";
@@ -486,6 +505,22 @@ export function DocumentWorkbench({
       message: "正在启动翻译引擎...",
     });
     try {
+      let preExtractedSegments: DocumentTranslateRequest["preExtractedSegments"];
+      if (
+        displayMeta.format === "pdf" &&
+        isTauriRuntime() &&
+        !displayMeta.filePath.startsWith("demo://")
+      ) {
+        try {
+          const { extractPdfLayoutSegments } = await import("@/lib/pdfLayoutExtractor");
+          const extracted = await extractPdfLayoutSegments(displayMeta.filePath);
+          if (extracted.length > 0) {
+            preExtractedSegments = extracted;
+          }
+        } catch {
+          // Gracefully fall back to Rust built-in extractor
+        }
+      }
       await onStartJob(
         {
           filePath: displayMeta.filePath,
@@ -494,6 +529,7 @@ export function DocumentWorkbench({
           provider: config.activeProvider,
           useBabeldocForPdf: true,
           translateImages,
+          preExtractedSegments,
         },
         displayMeta
       );
@@ -579,12 +615,13 @@ export function DocumentWorkbench({
   }
 
   const canRenderNativeBinary =
-    Boolean(composed) &&
-    isTauriRuntime() &&
-    artifact &&
-    !artifact.jobId.startsWith("demo-") &&
-    artifact.meta.format !== "md" &&
-    artifact.meta.format !== "image";
+    usesDecoupledPdfOverlay ||
+    (Boolean(composed) &&
+      isTauriRuntime() &&
+      Boolean(activeArtifact) &&
+      !activeArtifact!.jobId.startsWith("demo-") &&
+      activeArtifact!.meta.format !== "md" &&
+      activeArtifact!.meta.format !== "image");
 
   // Native Tauri v2 OS file drag-and-drop (works anywhere on the document workbench with real local paths)
   const handlePickFileRef = useRef(handlePickFile);
@@ -1012,7 +1049,7 @@ export function DocumentWorkbench({
       )}
 
       {/* ==================== STEP 3: INTERACTIVE COMPOSER + READER ==================== */}
-      {currentStep === 3 && artifact && (
+      {currentStep === 3 && activeArtifact && (
         <div key="step-3" className="motion-enter relative flex flex-1 overflow-hidden">
           {/* Mobile Bottom-Sheet Backdrop for Composer */}
           {!composerCollapsed && (
@@ -1072,9 +1109,9 @@ export function DocumentWorkbench({
               <div className="flex items-center justify-between bg-verdigris-tint/75 px-5 py-3 text-[13px] font-semibold text-verdigris tabular-nums">
                 <span className="inline-flex items-center gap-1.5">
                   <Check className="motion-pop h-4 w-4 shrink-0" strokeWidth={2.2} />
-                  共 {artifact.totalSegments} 段
+                  共 {activeArtifact.totalSegments} 段
                 </span>
-                <span className="font-medium">复用 {artifact.cacheHits} 段</span>
+                <span className="font-medium">复用 {activeArtifact.cacheHits} 段</span>
               </div>
 
               {/* 1. 4 Layout Cards with Tactile Feedback */}
@@ -1258,15 +1295,17 @@ export function DocumentWorkbench({
                 variant="brand"
                 size="lg"
                 className="w-full"
-                disabled={exporting || composing}
+                disabled={exporting || composing || isStreaming}
                 onClick={() => void handleExport()}
               >
-                {exporting ? (
+                {exporting || isStreaming ? (
                   <Loader2 className="h-4 w-4 animate-spin" />
                 ) : (
                   <Download className="h-4 w-4" strokeWidth={1.8} />
                 )}
-                导出（{activeLayoutTitle} · {orderDescription.short}）
+                {isStreaming
+                  ? `流式翻译中（${Math.round(progress?.percent ?? 0)}%）`
+                  : `导出（${activeLayoutTitle} · ${orderDescription.short}）`}
               </Button>
               <Button variant="ghost" size="sm" className="w-full" onClick={handleReset}>
                 关闭并翻译其他文档
@@ -1315,7 +1354,7 @@ export function DocumentWorkbench({
                   <span className="md:hidden">排版</span>
                 </button>
                 <span className="font-editorial truncate text-[15px] font-bold text-ink md:text-[17px]">
-                  {artifact.meta.fileName}
+                  {activeArtifact.meta.fileName}
                 </span>
                 <span className="hidden text-[13px] text-ink-muted sm:inline">
                   {activeLayoutTitle} · {orderDescription.short}
@@ -1415,23 +1454,49 @@ export function DocumentWorkbench({
                 </div>
               )}
 
-              <div key={`${layoutMode}-${order}`} className="motion-enter">
-                {artifact.meta.format === "image" &&
+              <div key={usesDecoupledPdfOverlay ? "dual-layer" : `${layoutMode}-${order}`} className="motion-enter">
+                {activeArtifact.meta.format === "image" &&
                   isTauriRuntime() &&
-                  !artifact.jobId.startsWith("demo-") && (
+                  !activeArtifact.jobId.startsWith("demo-") && (
                     <div className="mica-sheet mx-auto mb-5 max-w-[960px] overflow-hidden rounded-[var(--radius-card)] border border-rule p-4">
                       <div className="mb-2 flex items-center gap-1.5 text-[12.5px] font-semibold text-ink-secondary">
                         <ImageIcon className="h-4 w-4 text-lapis" />
                         原图对照
                       </div>
                       <img
-                        src={convertFileSrc(artifact.originalPath)}
-                        alt={artifact.meta.fileName}
+                        src={convertFileSrc(activeArtifact.originalPath)}
+                        alt={activeArtifact.meta.fileName}
                         className="mx-auto max-h-[420px] rounded-[var(--radius-control)] object-contain"
                       />
                     </div>
                   )}
-                {canRenderNativeBinary && previewEngine === "native" && composed ? (
+                {usesDecoupledPdfOverlay && previewEngine === "native" ? (
+                  <Suspense
+                    fallback={
+                      <div className="flex h-64 items-center justify-center gap-2 text-[13.5px] text-ink-muted">
+                        <Loader2 className="h-4 w-4 animate-spin text-lapis" />
+                        正在加载双层实时 PDF 引擎...
+                      </div>
+                    }
+                  >
+                    <div className="mx-auto h-full max-w-6xl">
+                      <PdfOverlayPreview
+                        artifact={activeArtifact}
+                        layoutMode={layoutMode}
+                        order={order}
+                        streaming={isStreaming}
+                        streamingPercent={progress?.percent}
+                        onVisiblePageChange={(pageIdx) => {
+                          setActivePageIndex(pageIdx);
+                          if (isStreaming) {
+                            void prioritizeDocumentPage(activeArtifact.jobId, pageIdx);
+                          }
+                        }}
+                        onCopyText={(label) => showFeedback(label)}
+                      />
+                    </div>
+                  </Suspense>
+                ) : canRenderNativeBinary && previewEngine === "native" && composed ? (
                   <Suspense
                     fallback={
                       <div className="flex h-64 items-center justify-center gap-2 text-[13.5px] text-ink-muted">
@@ -1441,14 +1506,14 @@ export function DocumentWorkbench({
                     }
                   >
                     <div className="mx-auto h-full max-w-5xl">
-                      {artifact.meta.format === "pdf" && <PdfPreview previewPath={composed.previewPath} />}
-                      {artifact.meta.format === "docx" && <DocxPreview previewPath={composed.previewPath} />}
-                      {artifact.meta.format === "pptx" && <PptxPreview previewPath={composed.previewPath} />}
+                      {activeArtifact.meta.format === "pdf" && <PdfPreview previewPath={composed.previewPath} />}
+                      {activeArtifact.meta.format === "docx" && <DocxPreview previewPath={composed.previewPath} />}
+                      {activeArtifact.meta.format === "pptx" && <PptxPreview previewPath={composed.previewPath} />}
                     </div>
                   </Suspense>
                 ) : (
                   <BilingualSpreadView
-                    artifact={artifact}
+                    artifact={activeArtifact}
                     layoutMode={layoutMode}
                     order={order}
                     fontScale={fontScale}

@@ -20,7 +20,7 @@ use crate::{
     cache::Cache,
     commands::AppState,
     config::ConfigStore,
-    engines::local_llm,
+    engines::{local_llm, nmt},
     providers::TranslationProviderClient,
     rate_limiter::GentleRateLimiter,
 };
@@ -46,7 +46,9 @@ pub fn run() {
                 rate_limiter: Mutex::new(Arc::new(rate_limiter)),
                 provider_client: Arc::new(TranslationProviderClient::new()),
                 cancel_tokens: Mutex::new(HashMap::new()),
+                viewport_pages: Mutex::new(HashMap::new()),
                 local_llm: local_llm::LocalLlm::default(),
+                nmt: Arc::new(nmt::NmtEngine::default()),
             });
 
             #[cfg(target_os = "macos")]
@@ -90,6 +92,7 @@ pub fn run() {
             commands::translate_image_bytes,
             commands::inspect_document,
             commands::start_document_translation,
+            commands::prioritize_document_page,
             commands::cancel_document_translation,
             commands::get_document_artifact,
             commands::compose_preview,
@@ -109,6 +112,9 @@ pub fn run() {
             local_llm::deploy_custom_local_llm,
             local_llm::delete_local_llm_model,
             local_llm::stop_local_llm,
+            nmt::get_nmt_status,
+            nmt::download_nmt_pair,
+            nmt::delete_nmt_pair,
         ])
         .build(tauri::generate_context!())
         .expect("failed to build Folio Translate")

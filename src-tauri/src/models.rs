@@ -196,6 +196,10 @@ pub struct OAuthSessionInfo {
     pub status_message: Option<String>,
 }
 
+fn default_true() -> bool {
+    true
+}
+
 #[derive(Clone, Deserialize, Serialize)]
 #[serde(default, rename_all = "camelCase")]
 pub struct AppConfig {
@@ -205,6 +209,8 @@ pub struct AppConfig {
     pub credentials: ProviderCredentials,
     pub rate_limit: RateLimitConfig,
     pub enable_cache: bool,
+    #[serde(default = "default_true")]
+    pub enable_hybrid_nmt: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub babeldoc_path: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -221,6 +227,7 @@ impl Default for AppConfig {
             credentials: ProviderCredentials::default(),
             rate_limit: RateLimitConfig::default(),
             enable_cache: true,
+            enable_hybrid_nmt: true,
             babeldoc_path: None,
             local_llm_dir: None,
             chatgpt_oauth: OAuthSessionInfo::default(),
@@ -461,4 +468,24 @@ pub struct CacheStats {
 pub struct DocumentErrorEvent {
     pub job_id: String,
     pub message: String,
+}
+
+#[derive(Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SegmentDelta {
+    pub id: String,
+    pub page_index: usize,
+    pub target_text: String,
+    pub cached: bool,
+}
+
+#[derive(Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SegmentBatchEvent {
+    pub job_id: String,
+    pub updates: Vec<SegmentDelta>,
+    pub completed_segments: usize,
+    pub total_segments: usize,
+    pub cache_hits: usize,
+    pub percent: f64,
 }

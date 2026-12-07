@@ -8,6 +8,7 @@ import type {
   JobProgressEvent,
   LocalLlmPresetId,
   LocalLlmProgressEvent,
+  SegmentBatchEvent,
   TextTranslateResponse,
 } from "@/types/ipc";
 import {
@@ -85,6 +86,9 @@ export function MobileApp() {
 
   const [history, setHistory] = useState<HistoryEntry[]>(() => loadHistory());
   const [activeJobs, setActiveJobs] = useState<Record<string, ActiveDocumentJob>>({});
+  const [streamingArtifacts, setStreamingArtifacts] = useState<
+    Record<string, BilingualDocumentArtifact>
+  >({});
   const [focusedJobId, setFocusedJobId] = useState<string | null>(null);
   const [completedOpenRequest, setCompletedOpenRequest] = useState<{
     artifact: BilingualDocumentArtifact;
@@ -243,6 +247,30 @@ export function MobileApp() {
     });
   }, []);
 
+  const handleJobParsed = useCallback((artifact: BilingualDocumentArtifact) => {
+    setStreamingArtifacts((prev) => ({ ...prev, [artifact.jobId]: artifact }));
+  }, []);
+
+  const handleSegmentBatch = useCallback((ev: SegmentBatchEvent) => {
+    setStreamingArtifacts((prev) => {
+      const current = prev[ev.jobId];
+      if (!current) return prev;
+      const byId = new Map(ev.updates.map((u) => [u.id, u]));
+      const nextSegments = current.segments.map((seg) => {
+        const hit = byId.get(seg.id);
+        return hit ? { ...seg, targetText: hit.targetText, cached: hit.cached } : seg;
+      });
+      return {
+        ...prev,
+        [ev.jobId]: {
+          ...current,
+          segments: nextSegments,
+          cacheHits: ev.cacheHits,
+        },
+      };
+    });
+  }, []);
+
   const handleJobCompleted = useCallback(
     (artifact: BilingualDocumentArtifact) => {
       if (completedJobIdsRef.current.has(artifact.jobId)) return;
@@ -250,6 +278,12 @@ export function MobileApp() {
       pendingProgressRef.current.delete(artifact.jobId);
 
       setActiveJobs((prev) => {
+        if (!(artifact.jobId in prev)) return prev;
+        const next = { ...prev };
+        delete next[artifact.jobId];
+        return next;
+      });
+      setStreamingArtifacts((prev) => {
         if (!(artifact.jobId in prev)) return prev;
         const next = { ...prev };
         delete next[artifact.jobId];
@@ -266,6 +300,12 @@ export function MobileApp() {
 
   const handleJobError = useCallback((ev: { jobId: string; message: string }) => {
     pendingProgressRef.current.delete(ev.jobId);
+    setStreamingArtifacts((prev) => {
+      if (!(ev.jobId in prev)) return prev;
+      const next = { ...prev };
+      delete next[ev.jobId];
+      return next;
+    });
     setActiveJobs((prev) => {
       const existing = prev[ev.jobId];
       if (!existing) return prev;
@@ -279,6 +319,8 @@ export function MobileApp() {
   useEffect(() => {
     let unlisten: (() => void) | undefined;
     void subscribeDocumentEvents({
+      onParsed: handleJobParsed,
+      onSegmentBatch: handleSegmentBatch,
       onProgress: handleJobProgress,
       onCompleted: handleJobCompleted,
       onError: handleJobError,
@@ -289,7 +331,7 @@ export function MobileApp() {
       unlisten = fn;
     });
     return () => unlisten?.();
-  }, [handleJobProgress, handleJobCompleted, handleJobError]);
+  }, [handleJobParsed, handleSegmentBatch, handleJobProgress, handleJobCompleted, handleJobError]);
 
   async function handleStartDocumentJob(
     req: DocumentTranslateRequest,
@@ -324,6 +366,12 @@ export function MobileApp() {
   async function handleCancelDocumentJob(jobId: string) {
     await cancelDocumentTranslation(jobId).catch(() => {});
     setActiveJobs((prev) => {
+      const next = { ...prev };
+      delete next[jobId];
+      return next;
+    });
+    setStreamingArtifacts((prev) => {
+      if (!(jobId in prev)) return prev;
       const next = { ...prev };
       delete next[jobId];
       return next;
@@ -409,6 +457,7 @@ export function MobileApp() {
             onOpenRecentDoc={handleSelectHistory}
             activeJobs={activeJobsList}
             focusedJob={focusedJobId ? activeJobs[focusedJobId] ?? null : null}
+            streamingArtifact={focusedJobId ? streamingArtifacts[focusedJobId] ?? null : null}
             onStartJob={handleStartDocumentJob}
             onCancelJob={handleCancelDocumentJob}
             onFocusJob={(id) => setFocusedJobId(id)}

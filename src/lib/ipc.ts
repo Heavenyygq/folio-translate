@@ -25,9 +25,13 @@ import type {
   LocalLlmPresetId,
   LocalLlmProgressEvent,
   LocalLlmStatus,
+  NmtPairId,
+  NmtProgressEvent,
+  NmtStatus,
   OAuthSessionInfo,
   ProviderHealth,
   ProviderKind,
+  SegmentBatchEvent,
   StorageOverview,
   TextTranslateRequest,
   TextTranslateResponse,
@@ -85,6 +89,7 @@ let demoConfig: AppConfig = {
     minIntervalMs: 1000,
   },
   enableCache: true,
+  enableHybridNmt: true,
   chatgptOAuth: {
     connected: false,
     statusMessage: "使用 ChatGPT 订阅账号一键登录，无需手动配置 API Key",
@@ -532,6 +537,51 @@ export async function clearDocTempCache(): Promise<StorageOverview> {
   return invoke<StorageOverview>("clear_doc_temp_cache");
 }
 
+export async function getNmtStatus(): Promise<NmtStatus> {
+  if (!isTauriRuntime()) {
+    return {
+      anyInstalled: false,
+      pairs: [
+        {
+          id: "en-zh",
+          label: "英 → 中 极速 NMT (Opus-MT Q8)",
+          installed: false,
+          loaded: false,
+          sizeBytes: 0,
+          estimatedDownloadBytes: 85 * 1024 * 1024,
+        },
+        {
+          id: "zh-en",
+          label: "中 → 英 极速 NMT (Opus-MT Q8)",
+          installed: false,
+          loaded: false,
+          sizeBytes: 0,
+          estimatedDownloadBytes: 85 * 1024 * 1024,
+        },
+      ],
+    };
+  }
+  return invoke<NmtStatus>("get_nmt_status");
+}
+
+export async function downloadNmtPair(pairId: NmtPairId): Promise<NmtStatus> {
+  if (!isTauriRuntime()) return getNmtStatus();
+  return invoke<NmtStatus>("download_nmt_pair", { pairId });
+}
+
+export async function deleteNmtPair(pairId: NmtPairId): Promise<NmtStatus> {
+  if (!isTauriRuntime()) return getNmtStatus();
+  return invoke<NmtStatus>("delete_nmt_pair", { pairId });
+}
+
+export async function subscribeNmtEvents(
+  onProgress: (ev: NmtProgressEvent) => void
+): Promise<() => void> {
+  if (!isTauriRuntime()) return () => {};
+  const unlisten = await listen<NmtProgressEvent>("nmt:progress", (e) => onProgress(e.payload));
+  return () => unlisten();
+}
+
 export async function subscribeLocalLlmEvents(
   onProgress: (ev: LocalLlmProgressEvent) => void
 ): Promise<() => void> {
@@ -706,6 +756,15 @@ export async function startDocumentTranslation(
   return invoke<DocumentJobStarted>("start_document_translation", { req });
 }
 
+export async function prioritizeDocumentPage(jobId: string, pageIndex: number): Promise<void> {
+  if (!isTauriRuntime() || jobId.startsWith("demo-")) return;
+  try {
+    await invoke("prioritize_document_page", { jobId, pageIndex });
+  } catch {
+    // ignore if job already completed
+  }
+}
+
 export async function cancelDocumentTranslation(jobId: string): Promise<void> {
   if (!isTauriRuntime() || jobId.startsWith("demo-")) return;
   await invoke("cancel_document_translation", { jobId });
@@ -848,6 +907,8 @@ export async function clearTranslationCache(): Promise<void> {
 }
 
 export async function subscribeDocumentEvents(handlers: {
+  onParsed?: (artifact: BilingualDocumentArtifact) => void;
+  onSegmentBatch?: (ev: SegmentBatchEvent) => void;
   onProgress: (ev: JobProgressEvent) => void;
   onCompleted: (artifact: BilingualDocumentArtifact) => void;
   onError: (ev: { jobId: string; message: string }) => void;
@@ -857,6 +918,18 @@ export async function subscribeDocumentEvents(handlers: {
     return () => {};
   }
   const unlisteners: UnlistenFn[] = [];
+  if (handlers.onParsed) {
+    unlisteners.push(
+      await listen<BilingualDocumentArtifact>("doc:parsed", (e) => handlers.onParsed?.(e.payload))
+    );
+  }
+  if (handlers.onSegmentBatch) {
+    unlisteners.push(
+      await listen<SegmentBatchEvent>("doc:segment_batch", (e) =>
+        handlers.onSegmentBatch?.(e.payload)
+      )
+    );
+  }
   unlisteners.push(await listen<JobProgressEvent>("doc:progress", (e) => handlers.onProgress(e.payload)));
   unlisteners.push(
     await listen<BilingualDocumentArtifact>("doc:completed", (e) => handlers.onCompleted(e.payload))

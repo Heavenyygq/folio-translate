@@ -1495,6 +1495,7 @@ version = "0.1.0"
 dependencies = [
  "base64 0.22.1",
  "candle-core",
+ "candle-nn",
  "candle-transformers",
  "chrono",
  "dirs 6.0.0",

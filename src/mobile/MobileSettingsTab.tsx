@@ -26,6 +26,9 @@ import type {
   LocalLlmPresetId,
   LocalLlmProgressEvent,
   LocalLlmStatus,
+  NmtPairId,
+  NmtProgressEvent,
+  NmtStatus,
   ProviderHealth,
   ProviderKind,
   StorageOverview,
@@ -36,12 +39,15 @@ import {
   clearTranslationCache,
   deleteLocalLlmItem,
   deleteLocalLlmModel,
+  deleteNmtPair,
   deployCustomLocalLlm,
   deployLocalLlm,
   detectDeviceProfile,
   disconnectChatgptOAuth,
+  downloadNmtPair,
   getCacheStats,
   getLocalLlmStatus,
+  getNmtStatus,
   getStorageOverview,
   isIosRuntime,
   pickLocalGgufFile,
@@ -50,6 +56,7 @@ import {
   startChatgptOAuth,
   stopLocalLlm,
   subscribeLocalLlmEvents,
+  subscribeNmtEvents,
   testProviderConnection,
 } from "@/lib/ipc";
 import type { AppTheme } from "@/lib/theme";
@@ -169,6 +176,9 @@ export function MobileSettingsTab({
   const [deviceProfile, setDeviceProfile] = useState<DeviceProfile | null>(null);
   const [storageOverview, setStorageOverview] = useState<StorageOverview | null>(null);
   const [storageBusy, setStorageBusy] = useState(false);
+  const [nmtStatus, setNmtStatus] = useState<NmtStatus | null>(null);
+  const [nmtBusyPair, setNmtBusyPair] = useState<NmtPairId | null>(null);
+  const [nmtProgress, setNmtProgress] = useState<NmtProgressEvent | null>(null);
 
   useEffect(() => {
     setDraft(config);
@@ -176,6 +186,7 @@ export function MobileSettingsTab({
 
   useEffect(() => {
     void getCacheStats().then(setCacheStats).catch(() => {});
+    void getNmtStatus().then(setNmtStatus).catch(() => {});
     void getStorageOverview().then(setStorageOverview).catch(() => {});
     void detectDeviceProfile().then(setDeviceProfile).catch(() => {});
     void getLocalLlmStatus()
@@ -192,12 +203,21 @@ export function MobileSettingsTab({
       })
       .catch(() => {});
     let unlisten: (() => void) | undefined;
+    let unlistenNmt: (() => void) | undefined;
     void subscribeLocalLlmEvents((ev) => {
       setLocalProgress(ev);
     }).then((fn) => {
       unlisten = fn;
     });
-    return () => unlisten?.();
+    void subscribeNmtEvents((ev) => {
+      setNmtProgress(ev);
+    }).then((fn) => {
+      unlistenNmt = fn;
+    });
+    return () => {
+      unlisten?.();
+      unlistenNmt?.();
+    };
   }, []);
 
   async function handleDeployMobileLocalLlm(preset: LocalLlmPresetId) {
@@ -979,6 +999,114 @@ export function MobileSettingsTab({
           )}
         </section>
 
+        {/* SECTION 1B: TIERED HYBRID NMT (85MB Q8 MARIAN + LLM ESCALATION) */}
+        <section className="space-y-3 rounded-[24px] bg-[var(--m3-surface-container-low)] p-4">
+          <div className="flex items-start justify-between gap-3">
+            <div className="min-w-0">
+              <div className="flex items-center gap-2 text-[0.95rem] font-medium text-[var(--m3-on-surface)]">
+                <Sparkles className="h-4.5 w-4.5 text-[var(--m3-primary)]" />
+                极速混合引擎（Q8 专用 NMT）
+              </div>
+              <div className="mt-0.5 text-[0.73rem] leading-relaxed text-[var(--m3-on-surface-variant)]">
+                85 MB 端侧专用翻译模型秒译常规段落，复杂/低置信度难句自动升级 AI 精翻。
+              </div>
+            </div>
+            <input
+              type="checkbox"
+              aria-label="启用极速混合翻译"
+              checked={draft.enableHybridNmt !== false}
+              onChange={(e) => setDraft({ ...draft, enableHybridNmt: e.target.checked })}
+              className="mt-1 h-4.5 w-4.5 shrink-0 accent-[var(--m3-primary)] cursor-pointer"
+            />
+          </div>
+
+          {nmtStatus && (
+            <div className="space-y-2">
+              {nmtStatus.pairs.map((p) => {
+                const busy = nmtBusyPair === p.id;
+                return (
+                  <div
+                    key={p.id}
+                    className="flex items-center justify-between gap-2 rounded-2xl bg-[var(--m3-surface-container-lowest)] px-3.5 py-2.5"
+                  >
+                    <div className="min-w-0">
+                      <div className="truncate text-[0.83rem] font-medium text-[var(--m3-on-surface)]">
+                        {p.label}
+                      </div>
+                      <div className="text-[0.71rem] text-[var(--m3-on-surface-variant)] tabular-nums">
+                        {p.installed
+                          ? `已安装 · ${formatBytes(p.sizeBytes)}`
+                          : `约 ${formatBytes(p.estimatedDownloadBytes)} · 省电秒译`}
+                      </div>
+                    </div>
+                    {p.installed ? (
+                      <button
+                        type="button"
+                        disabled={nmtBusyPair !== null}
+                        onClick={async () => {
+                          setNmtBusyPair(p.id);
+                          try {
+                            const next = await deleteNmtPair(p.id);
+                            setNmtStatus(next);
+                            void getStorageOverview().then(setStorageOverview).catch(() => {});
+                            onToast("已移除本地 NMT 语种包");
+                          } finally {
+                            setNmtBusyPair(null);
+                          }
+                        }}
+                        className="m3-press inline-flex h-8 shrink-0 items-center gap-1 rounded-full bg-[var(--m3-error-container)] px-3 text-[0.74rem] font-medium text-[var(--m3-on-error-container)] cursor-pointer"
+                      >
+                        <Trash2 className="h-3.5 w-3.5" />
+                        删除
+                      </button>
+                    ) : (
+                      <button
+                        type="button"
+                        disabled={nmtBusyPair !== null}
+                        onClick={async () => {
+                          setNmtBusyPair(p.id);
+                          try {
+                            const next = await downloadNmtPair(p.id);
+                            setNmtStatus(next);
+                            setNmtProgress(null);
+                            void getStorageOverview().then(setStorageOverview).catch(() => {});
+                            onToast("Q8 极速翻译包已就绪");
+                          } catch (err) {
+                            onToast(err instanceof Error ? err.message : String(err));
+                          } finally {
+                            setNmtBusyPair(null);
+                          }
+                        }}
+                        className="m3-press inline-flex h-8 shrink-0 items-center gap-1 rounded-full bg-[var(--m3-primary)] px-3.5 text-[0.74rem] font-medium text-[var(--m3-on-primary)] cursor-pointer"
+                      >
+                        {busy ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Download className="h-3.5 w-3.5" />}
+                        {busy ? "安装中" : "下载"}
+                      </button>
+                    )}
+                  </div>
+                );
+              })}
+            </div>
+          )}
+
+          {nmtProgress && nmtBusyPair && (
+            <div className="space-y-1.5 rounded-xl bg-[var(--m3-surface-container-lowest)] p-3">
+              <div className="flex items-center justify-between text-[12px] font-medium">
+                <span className="truncate text-[var(--m3-on-surface)]">{nmtProgress.message}</span>
+                <span className="shrink-0 text-[var(--m3-primary)] tabular-nums">
+                  {Math.round(nmtProgress.percent)}%
+                </span>
+              </div>
+              <div className="h-1.5 w-full overflow-hidden rounded-full bg-[var(--m3-surface-container-highest)]">
+                <div
+                  className="h-full rounded-full bg-[var(--m3-primary)] transition-[width] duration-200"
+                  style={{ width: `${Math.max(4, Math.min(100, nmtProgress.percent))}%` }}
+                />
+              </div>
+            </div>
+          )}
+        </section>
+
         {/* SECTION 2: MATERIAL YOU COLOR THEME & FONT */}
         <section className="space-y-3.5 rounded-[24px] bg-[var(--m3-surface-container-low)] p-4">
           <div className="flex items-center gap-2 text-[0.95rem] font-medium text-[var(--m3-on-surface)]">
@@ -1156,6 +1284,13 @@ export function MobileSettingsTab({
                             void handleClearCache().then(() =>
                               getStorageOverview().then(setStorageOverview)
                             );
+                          } else if (item.kind === "nmt") {
+                            const pairId = item.id.replace(/^nmt:/, "") as NmtPairId;
+                            void deleteNmtPair(pairId).then((st) => {
+                              setNmtStatus(st);
+                              void getStorageOverview().then(setStorageOverview);
+                              onToast("已删除本地 NMT 语种包");
+                            });
                           } else if (
                             item.kind === "preset" ||
                             item.kind === "part" ||

@@ -50,6 +50,7 @@ dirs = "6"
 jsonwebtoken = { version = "9", default-features = false }
 tempfile = "3"
 candle-core = { version = "0.11", default-features = false }
+candle-nn = { version = "0.11", default-features = false }
 candle-transformers = { version = "0.11", default-features = false }
 
 [target.'cfg(not(any(target_os = "android", target_os = "ios")))'.dependencies]

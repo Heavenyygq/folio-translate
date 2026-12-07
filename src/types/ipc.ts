@@ -61,6 +61,7 @@ export interface AppConfig {
   credentials: ProviderCredentials;
   rateLimit: RateLimitConfig;
   enableCache: boolean;
+  enableHybridNmt?: boolean;
   babeldocPath?: string;
   localLlmDir?: string;
   chatgptOAuth: OAuthSessionInfo;
@@ -138,6 +139,22 @@ export interface DocumentTranslateRequest {
 export interface DocumentJobStarted {
   jobId: string;
   meta: DocumentMeta;
+}
+
+export interface SegmentDelta {
+  id: string;
+  pageIndex: number;
+  targetText: string;
+  cached: boolean;
+}
+
+export interface SegmentBatchEvent {
+  jobId: string;
+  updates: SegmentDelta[];
+  completedSegments: number;
+  totalSegments: number;
+  cacheHits: number;
+  percent: number;
 }
 
 export interface JobProgressEvent {
@@ -283,12 +300,35 @@ export interface DeviceProfile {
 
 export interface StorageItem {
   id: string;
-  kind: "preset" | "part" | "custom" | "engine" | "doc_cache" | "sqlite_db";
+  kind: "preset" | "part" | "custom" | "nmt" | "engine" | "doc_cache" | "sqlite_db";
   name: string;
   sizeBytes: number;
   path: string;
   running: boolean;
   deletable: boolean;
+}
+
+export type NmtPairId = "en-zh" | "zh-en";
+
+export interface NmtPairStatus {
+  id: NmtPairId;
+  label: string;
+  installed: boolean;
+  loaded: boolean;
+  sizeBytes: number;
+  estimatedDownloadBytes: number;
+}
+
+export interface NmtStatus {
+  pairs: NmtPairStatus[];
+  anyInstalled: boolean;
+}
+
+export interface NmtProgressEvent {
+  pairId: NmtPairId;
+  stage: "tokenizer" | "downloading" | "quantizing" | "ready" | "error";
+  percent: number;
+  message: string;
 }
 
 export interface StorageOverview {

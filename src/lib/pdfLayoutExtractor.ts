@@ -19,6 +19,7 @@ interface VisualSpan {
   w: number;
   h: number;
   fontSize: number;
+  isMathFont: boolean;
 }
 
 interface VisualLine {
@@ -28,6 +29,23 @@ interface VisualLine {
   y: number;
   bottom: number;
   fontSize: number;
+  mathRatio: number;
+}
+
+const MATH_FONT_RE = /(cmmi|cmsy|cmex|msam|msbm|stix|math|symbol|mtex|euclid|cambria.*math|latinmodernmath)/i;
+const MATH_SYM_RE = /[=+\-×÷±≤≥≠≈∞∑∏∫√∂∇∈∉⊂⊃∪∩∀∃α-ωΑ-Ω→←↔⇒⇔^_{}]/g;
+
+function isMathDisplayLine(line: VisualLine): boolean {
+  if (line.mathRatio >= 0.45) return true;
+  const trimmed = line.text.trim();
+  if (trimmed.length < 3) return false;
+  const mathHits = (trimmed.match(MATH_SYM_RE) ?? []).length;
+  const letterHits = (trimmed.match(/[a-zA-Z\u4e00-\u9fff]/g) ?? []).length;
+  // Pure equation lines (e.g. "E = mc^2", "L(θ) = -∑ y_i log p_i") stay untouched on original PDF
+  if (mathHits >= 3 && mathHits / Math.max(trimmed.replace(/\s+/g, "").length, 1) >= 0.24 && letterHits < 24) {
+    return true;
+  }
+  return false;
 }
 
 function isSkippableNoise(text: string): boolean {
@@ -128,6 +146,7 @@ function buildLinesFromSpans(spans: VisualSpan[], pageWidth: number): VisualLine
       let bottom = seg[0].bottom;
       let fontWeightSum = 0;
       let fontLenSum = 0;
+      let mathLenSum = 0;
 
       for (let i = 0; i < seg.length; i += 1) {
         const s = seg[i];
@@ -147,69 +166,100 @@ function buildLinesFromSpans(spans: VisualSpan[], pageWidth: number): VisualLine
         const len = Math.max(1, s.str.trim().length);
         fontWeightSum += s.fontSize * len;
         fontLenSum += len;
+        if (s.isMathFont) {
+          mathLenSum += len;
+        }
       }
       const cleaned = text.replace(/\s+/g, " ").trim();
       if (!cleaned) continue;
-      lines.push({
+      const line: VisualLine = {
         text: cleaned,
         x,
         right,
         y,
         bottom,
         fontSize: fontLenSum > 0 ? fontWeightSum / fontLenSum : seg[0].fontSize,
-      });
+        mathRatio: fontLenSum > 0 ? mathLenSum / fontLenSum : 0,
+      };
+      if (!isMathDisplayLine(line)) {
+        lines.push(line);
+      }
     }
   }
 
   return lines;
 }
 
-function orderLinesByColumns(lines: VisualLine[], pageWidth: number): VisualLine[][] {
-  if (lines.length === 0) return [];
-  const mid = pageWidth * 0.5;
-  const leftOnly = lines.filter((l) => l.right <= mid + pageWidth * 0.025 && l.right - l.x < pageWidth * 0.52);
-  const rightOnly = lines.filter((l) => l.x >= mid - pageWidth * 0.025 && l.right - l.x < pageWidth * 0.52);
-
-  // Treat as two-column layout only when both left and right columns have substantial lines
-  if (leftOnly.length >= 4 && rightOnly.length >= 4) {
-    const colTop = Math.min(
-      Math.min(...leftOnly.map((l) => l.y)),
-      Math.min(...rightOnly.map((l) => l.y))
-    );
-    const colBottom = Math.max(
-      Math.max(...leftOnly.map((l) => l.bottom)),
-      Math.max(...rightOnly.map((l) => l.bottom))
-    );
-
-    const headerLines: VisualLine[] = [];
-    const leftCol: VisualLine[] = [];
-    const rightCol: VisualLine[] = [];
-    const footerLines: VisualLine[] = [];
-
-    for (const line of lines) {
-      const spansCenter = line.x < mid - pageWidth * 0.03 && line.right > mid + pageWidth * 0.03;
-      if (spansCenter && line.y <= colTop + 12) {
-        headerLines.push(line);
-      } else if (spansCenter && line.y >= colBottom - 12) {
-        footerLines.push(line);
-      } else if (line.right <= mid + pageWidth * 0.03) {
-        leftCol.push(line);
-      } else if (line.x >= mid - pageWidth * 0.03) {
-        rightCol.push(line);
-      } else if (line.y < (colTop + colBottom) * 0.5) {
-        headerLines.push(line);
-      } else {
-        footerLines.push(line);
-      }
-    }
-
-    const byY = (a: VisualLine, b: VisualLine) => a.y - b.y;
-    return [headerLines.sort(byY), leftCol.sort(byY), rightCol.sort(byY), footerLines.sort(byY)].filter(
-      (group) => group.length > 0
-    );
+/**
+ * Recursive XY-Cut Spatial Partitioning:
+ * Automatically separates headers, 2/3-column bodies, figure callouts, and footers
+ * in true top-to-bottom, left-to-right academic reading order without hardcoded 50% splits.
+ */
+function xyCutPartition(lines: VisualLine[], pageWidth: number, depth = 0): VisualLine[][] {
+  if (lines.length <= 2 || depth >= 5) {
+    return [[...lines].sort((a, b) => (Math.abs(a.y - b.y) > 2 ? a.y - b.y : a.x - b.x))];
   }
 
-  return [[...lines].sort((a, b) => (Math.abs(a.y - b.y) > 2 ? a.y - b.y : a.x - b.x))];
+  // 1. Try horizontal cut first (separates full-width title/abstract/header from multi-column body)
+  const byY = [...lines].sort((a, b) => a.y - b.y);
+  let maxBottom = byY[0].bottom;
+  let bestHGap = 0;
+  let bestHSplitIdx = -1;
+  for (let i = 1; i < byY.length; i += 1) {
+    const gap = byY[i].y - maxBottom;
+    const threshold = Math.max(byY[i - 1].fontSize * 1.45, 16);
+    if (gap > threshold && gap > bestHGap) {
+      bestHGap = gap;
+      bestHSplitIdx = i;
+    }
+    if (byY[i].bottom > maxBottom) maxBottom = byY[i].bottom;
+  }
+
+  // Check if vertical column split exists cleanly across the current region
+  const byX = [...lines].sort((a, b) => a.x - b.x);
+  let maxRight = byX[0].right;
+  let bestVGap = 0;
+  let bestVSplitIdx = -1;
+  const minVGap = Math.max(pageWidth * 0.024, 12);
+  for (let i = 1; i < byX.length; i += 1) {
+    const gap = byX[i].x - maxRight;
+    if (gap >= minVGap && gap > bestVGap) {
+      // Ensure both sides have real content (not a single stray margin note)
+      const leftCount = i;
+      const rightCount = byX.length - i;
+      if (leftCount >= 2 && rightCount >= 2) {
+        bestVGap = gap;
+        bestVSplitIdx = i;
+      }
+    }
+    if (byX[i].right > maxRight) maxRight = byX[i].right;
+  }
+
+  // Prefer horizontal cut if it cleanly isolates a spanning header/footer before vertical column split
+  if (bestHSplitIdx > 0 && (bestVSplitIdx < 0 || bestHGap >= bestVGap * 0.9)) {
+    const topPart = byY.slice(0, bestHSplitIdx);
+    const botPart = byY.slice(bestHSplitIdx);
+    return [
+      ...xyCutPartition(topPart, pageWidth, depth + 1),
+      ...xyCutPartition(botPart, pageWidth, depth + 1),
+    ];
+  }
+
+  if (bestVSplitIdx > 0) {
+    const leftPart = byX.slice(0, bestVSplitIdx);
+    const rightPart = byX.slice(bestVSplitIdx);
+    return [
+      ...xyCutPartition(leftPart, pageWidth, depth + 1),
+      ...xyCutPartition(rightPart, pageWidth, depth + 1),
+    ];
+  }
+
+  return [byY];
+}
+
+function orderLinesByColumns(lines: VisualLine[], pageWidth: number): VisualLine[][] {
+  if (lines.length === 0) return [];
+  return xyCutPartition(lines, pageWidth, 0).filter((group) => group.length > 0);
 }
 
 function groupLinesIntoBlocks(
@@ -332,6 +382,7 @@ export async function extractPdfLayoutSegments(
       const spans: VisualSpan[] = [];
       const fontSizes: number[] = [];
 
+      const styles = (content.styles ?? {}) as Record<string, { fontFamily?: string }>;
       for (const rawItem of content.items) {
         if (!("str" in rawItem) || !rawItem.str || !rawItem.str.trim()) continue;
         const tx = pdfjsLib.Util.transform(viewport.transform, rawItem.transform);
@@ -351,6 +402,9 @@ export async function extractPdfLayoutSegments(
         ) {
           continue;
         }
+        const fontName = "fontName" in rawItem ? String(rawItem.fontName || "") : "";
+        const fontFamily = styles[fontName]?.fontFamily ?? "";
+        const isMathFont = MATH_FONT_RE.test(fontName) || MATH_FONT_RE.test(fontFamily);
         spans.push({
           str: rawItem.str,
           x: Math.max(0, x),
@@ -359,6 +413,7 @@ export async function extractPdfLayoutSegments(
           w: Math.min(width, viewport.width - Math.max(0, x)),
           h: Math.max(fontHeight, bottom - y),
           fontSize: fontHeight,
+          isMathFont,
         });
         fontSizes.push(fontHeight);
       }

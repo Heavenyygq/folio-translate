@@ -642,6 +642,24 @@ pub fn collect_storage_overview(
         }
     }
 
+    // 1c. Dedicated Q8_0 NMT packs in app_data_dir/nmt-models/
+    let nmt_root = super::nmt::NmtEngine::nmt_root(app_data_dir);
+    for pair in super::nmt::NMT_PAIRS {
+        if pair.installed(&nmt_root) {
+            let sz = pair.disk_bytes(&nmt_root);
+            models_bytes = models_bytes.saturating_add(sz);
+            items.push(StorageItem {
+                id: format!("nmt:{}", pair.id()),
+                kind: "nmt".into(),
+                name: pair.label().to_owned(),
+                size_bytes: sz,
+                path: pair.dir(&nmt_root).to_string_lossy().to_string(),
+                running: false,
+                deletable: true,
+            });
+        }
+    }
+
     // 2. Inference engine bin/ + BabelDOC tools/
     let default_llm_dir = app_data_dir.join("local-llm");
     let engine_bin = default_llm_dir.join("bin");
