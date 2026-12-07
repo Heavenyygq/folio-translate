@@ -34,24 +34,25 @@ const PLATFORM_NOTICE: Option<&str> = if cfg!(any(
 };
 const DOMESTIC: &str = "国内通道";
 const OVERSEAS: &str = "海外通道";
+const ENGINE_STAMP_FILE: &str = ".folio-engine-qwen4";
 const RELEASES_URL: &str = "https://api.github.com/repos/ggml-org/llama.cpp/releases?per_page=10";
 const FALLBACK_ENGINE: Download<'static> = if cfg!(all(target_os = "macos", target_arch = "aarch64")) {
     Download {
-        url: "https://github.com/ggml-org/llama.cpp/releases/download/b12948/llama-b12948-bin-macos-arm64.tar.gz",
-        size: 17_061_840,
-        sha: "1fbcedce981db03dfc92d5cf8d5141950c33cc656402faf923dcbc59bb6375d3",
+        url: "https://github.com/ggml-org/llama.cpp/releases/download/b13042/llama-b13042-bin-macos-arm64.tar.gz",
+        size: 17_196_634,
+        sha: "759df6ba811611789382edb8041e9a2b40a208801d43ab744b06259decb4a3cd",
     }
 } else if cfg!(target_os = "macos") {
     Download {
-        url: "https://github.com/ggml-org/llama.cpp/releases/download/b12948/llama-b12948-bin-macos-x64.tar.gz",
-        size: 12_776_178,
-        sha: "331757dcbe1b8112a3aa566a54af9c507d205edb7622690ab2aa6b6e3dd0b00c",
+        url: "https://github.com/ggml-org/llama.cpp/releases/download/b13042/llama-b13042-bin-macos-x64.tar.gz",
+        size: 12_805_658,
+        sha: "02819b5d3a8f54e4054847ef530a0de69e52e97e79c69f84c7558f69e2feea09",
     }
 } else {
     Download {
-        url: "https://github.com/ggml-org/llama.cpp/releases/download/b12948/llama-b12948-bin-win-cpu-x64.zip",
-        size: 25_587_144,
-        sha: "44f151f8bce9b3915fb7a0fa557f22c4498b7c1f307ab94e10910e25a9cddcd1",
+        url: "https://github.com/ggml-org/llama.cpp/releases/download/b13042/llama-b13042-bin-win-cpu-x64.zip",
+        size: 25_633_645,
+        sha: "ca1ac52cbd28028a377774d413c62c3c7c84a85bed4e82436c54f5c93a183b25",
     }
 };
 
@@ -65,37 +66,65 @@ const RUNTIME_DLLS: &[(&str, &[u8])] = &[];
 
 #[derive(Clone, Copy, Deserialize, PartialEq, Serialize)]
 pub enum LocalLlmPresetId {
+    #[serde(rename = "qwen4-9b")]
+    Qwen4_9b,
+    #[serde(rename = "qwen4-35b-lite")]
+    Qwen4_35bLite,
     #[serde(rename = "qwen3.5-2b")]
     Qwen2b,
     #[serde(rename = "qwen3.5-4b")]
     Qwen4b,
+    #[serde(rename = "qwen3.5-9b")]
+    Qwen9b,
     #[serde(rename = "qwen3-0.6b")]
     Qwen3_06b,
     #[serde(rename = "qwen3-1.7b")]
     Qwen3_17b,
 }
 
-const PRESETS: [LocalLlmPresetId; 4] = [
+const PRESETS: [LocalLlmPresetId; 7] = [
+    LocalLlmPresetId::Qwen4_9b,
+    LocalLlmPresetId::Qwen4_35bLite,
+    LocalLlmPresetId::Qwen9b,
+    LocalLlmPresetId::Qwen4b,
+    LocalLlmPresetId::Qwen2b,
     LocalLlmPresetId::Qwen3_06b,
     LocalLlmPresetId::Qwen3_17b,
-    LocalLlmPresetId::Qwen2b,
-    LocalLlmPresetId::Qwen4b,
 ];
 
 impl LocalLlmPresetId {
     fn id(self) -> &'static str {
         match self {
+            Self::Qwen4_9b => "qwen4-9b",
+            Self::Qwen4_35bLite => "qwen4-35b-lite",
             Self::Qwen2b => "qwen3.5-2b",
             Self::Qwen4b => "qwen3.5-4b",
+            Self::Qwen9b => "qwen3.5-9b",
             Self::Qwen3_06b => "qwen3-0.6b",
             Self::Qwen3_17b => "qwen3-1.7b",
         }
     }
 
+    fn display_label(self) -> &'static str {
+        match self {
+            Self::Qwen4_9b => " Qwen4 9B 轻量版",
+            Self::Qwen4_35bLite => " Qwen4 35B-A3B Lite",
+            Self::Qwen2b | Self::Qwen4b | Self::Qwen9b => " Qwen3.5 模型",
+            Self::Qwen3_06b | Self::Qwen3_17b => " Qwen3 端侧模型",
+        }
+    }
+
+    fn is_qwen4(self) -> bool {
+        matches!(self, Self::Qwen4_9b | Self::Qwen4_35bLite)
+    }
+
     fn file(self) -> &'static str {
         match self {
+            Self::Qwen4_9b => "Qwen4-9B-Preview.gguf",
+            Self::Qwen4_35bLite => "Qwen4-35B-A3B-UD-IQ2_XXS-REAP224-Engram-Q2_0.gguf",
             Self::Qwen2b => "Qwen3.5-2B-Q4_K_M.gguf",
             Self::Qwen4b => "Qwen3.5-4B-Q4_K_M.gguf",
+            Self::Qwen9b => "Qwen3.5-9B-Q4_K_M.gguf",
             Self::Qwen3_06b => "Qwen3-0.6B-Q4_K_M.gguf",
             Self::Qwen3_17b => "Qwen3-1.7B-Q4_K_M.gguf",
         }
@@ -103,6 +132,16 @@ impl LocalLlmPresetId {
 
     fn download(self) -> (&'static str, u64, &'static str) {
         match self {
+            Self::Qwen4_9b => (
+                "AGofficial/Qwen4-9b-Preview",
+                3_270_983_104,
+                "56f1e966d69d2a57fc72c82b6246a3e7f6630d195622f639340c00d67c1baf63",
+            ),
+            Self::Qwen4_35bLite => (
+                "Poindexter-Labs/Qwen4-35B-A3B-Lite",
+                15_975_453_888,
+                "6d0ac915ead0bb74c678f8c9b525086156d965d04b090e1d7c74a0510947d4a1",
+            ),
             Self::Qwen2b => (
                 "unsloth/Qwen3.5-2B-GGUF",
                 1_280_835_840,
@@ -112,6 +151,11 @@ impl LocalLlmPresetId {
                 "unsloth/Qwen3.5-4B-GGUF",
                 2_740_937_888,
                 "00fe7986ff5f6b463e62455821146049db6f9313603938a70800d1fb69ef11a4",
+            ),
+            Self::Qwen9b => (
+                "unsloth/Qwen3.5-9B-GGUF",
+                5_680_522_464,
+                "03b74727a860a56338e042c4420bb3f04b2fec5734175f4cb9fa853daf52b7e8",
             ),
             Self::Qwen3_06b => (
                 "unsloth/Qwen3-0.6B-GGUF",
@@ -255,7 +299,7 @@ impl LocalLlm {
             } else if IS_MOBILE {
                 "点击一键下载内置 Qwen3 端侧模型，完全离线可用"
             } else {
-                "点击一键部署，自动下载独立推理引擎与 Qwen3.5 本地大模型"
+                "点击一键部署，自动下载最新版推理引擎与 Qwen4 / Qwen3.5 本地大模型"
             },
         }
     }
@@ -318,8 +362,19 @@ async fn deploy(
     if let Some(notice) = PLATFORM_NOTICE {
         return Err(notice.into());
     }
-    let effective_preset = if IS_MOBILE && matches!(preset, LocalLlmPresetId::Qwen2b | LocalLlmPresetId::Qwen4b) {
-        if preset == LocalLlmPresetId::Qwen4b {
+    let effective_preset = if IS_MOBILE
+        && !matches!(
+            preset,
+            LocalLlmPresetId::Qwen3_06b | LocalLlmPresetId::Qwen3_17b
+        )
+    {
+        if matches!(
+            preset,
+            LocalLlmPresetId::Qwen4b
+                | LocalLlmPresetId::Qwen9b
+                | LocalLlmPresetId::Qwen4_9b
+                | LocalLlmPresetId::Qwen4_35bLite
+        ) {
             LocalLlmPresetId::Qwen3_17b
         } else {
             LocalLlmPresetId::Qwen3_06b
@@ -344,6 +399,10 @@ async fn deploy(
             LocalLlmPresetId::Qwen3_06b | LocalLlmPresetId::Qwen3_17b
         );
     if !use_inprocess && !engine_installed(&root.join("bin")) {
+        llm.process
+            .lock()
+            .unwrap_or_else(|err| err.into_inner())
+            .server = None;
         install_engine(app, &client, root).await?;
     }
     if !effective_preset.cached(root) {
@@ -368,7 +427,7 @@ async fn deploy(
             &client,
             root,
             "model",
-            if use_inprocess { " Qwen3 端侧模型" } else { " Qwen3.5 模型" },
+            effective_preset.display_label(),
             channels,
             size,
             sha,
@@ -484,7 +543,7 @@ async fn find_engine(client: &Client) -> Option<Asset> {
 fn engine_installed(bin: &Path) -> bool {
     use std::os::unix::fs::PermissionsExt;
 
-    ["libllama.dylib", "libggml.dylib"]
+    ["libllama.dylib", "libggml.dylib", ENGINE_STAMP_FILE]
         .into_iter()
         .all(|file| bin.join(file).is_file())
         && fs::metadata(bin.join(ENGINE_NAME))
@@ -493,7 +552,7 @@ fn engine_installed(bin: &Path) -> bool {
 
 #[cfg(not(target_os = "macos"))]
 fn engine_installed(bin: &Path) -> bool {
-    [ENGINE_NAME, "llama.dll", "ggml.dll"]
+    [ENGINE_NAME, "llama.dll", "ggml.dll", ENGINE_STAMP_FILE]
         .into_iter()
         .all(|file| bin.join(file).is_file())
         && RUNTIME_DLLS
@@ -549,6 +608,7 @@ fn extract_engine(zip: &Path, root: &Path, _gzip: bool) -> io::Result<()> {
     for (name, bytes) in RUNTIME_DLLS {
         fs::File::create(staging.path().join(name))?.write_all(bytes)?;
     }
+    fs::write(staging.path().join(ENGINE_STAMP_FILE), b"b13042")?;
     if !engine_installed(staging.path()) {
         return Err(io::Error::new(
             io::ErrorKind::InvalidData,
@@ -599,6 +659,7 @@ fn extract_engine(archive: &Path, root: &Path, gzip: bool) -> io::Result<()> {
     let mut permissions = fs::metadata(&server)?.permissions();
     permissions.set_mode(permissions.mode() | 0o111);
     fs::set_permissions(&server, permissions)?;
+    fs::write(source.join(ENGINE_STAMP_FILE), b"b13042")?;
     if !engine_installed(&source) {
         return Err(io::Error::new(io::ErrorKind::InvalidData, "llama-server or dylibs missing"));
     }
@@ -816,7 +877,11 @@ fn start_server(llm: &LocalLlm, root: &Path, preset: LocalLlmPresetId) -> Result
             "off",
             "--alias",
             preset.id(),
-        ])
+        ]);
+    if preset.is_qwen4() {
+        command.arg("--jinja");
+    }
+    command
         .stdin(Stdio::null())
         .stdout(Stdio::null())
         .stderr(Stdio::from(log));
@@ -954,5 +1019,24 @@ mod tests {
         assert!(addr.ip().is_loopback());
         assert_ne!(addr.port(), PREFERRED_PORT);
         assert_ne!(addr.port(), 0);
+    }
+
+    #[test]
+    fn all_presets_have_valid_metadata_and_qwen4_flags() {
+        for preset in PRESETS {
+            let (repo, size, sha) = preset.download();
+            assert!(!repo.is_empty() && repo.contains('/'));
+            assert!(size > 100_000_000, "unexpected small size for {}", preset.id());
+            assert_eq!(sha.len(), 64, "invalid sha256 len for {}", preset.id());
+            assert!(sha.chars().all(|c| c.is_ascii_hexdigit()));
+            assert!(preset.file().ends_with(".gguf"));
+            let json = serde_json::to_string(&preset).unwrap();
+            let roundtrip: LocalLlmPresetId = serde_json::from_str(&json).unwrap();
+            assert!(roundtrip == preset);
+        }
+        assert!(LocalLlmPresetId::Qwen4_9b.is_qwen4());
+        assert!(LocalLlmPresetId::Qwen4_35bLite.is_qwen4());
+        assert!(!LocalLlmPresetId::Qwen4b.is_qwen4());
+        assert!(!LocalLlmPresetId::Qwen9b.is_qwen4());
     }
 }

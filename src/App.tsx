@@ -736,11 +736,11 @@ export function App() {
           {/* Scrollable Thread List (Running Background Tasks + Completed History) */}
           <div className="flex-1 overflow-y-auto px-2.5 pb-3">
             {filteredActiveJobs.length === 0 && filteredHistory.length === 0 ? (
-              <div className="mt-4 rounded-xl border border-dashed border-rule px-3.5 py-6 text-center">
+              <div className="mt-4 rounded-xl border border-dashed border-rule px-3.5 py-5 text-center">
                 <Clock className="mx-auto h-5 w-5 text-ink-muted/55" strokeWidth={1.5} />
-                <p className="mt-2 text-[12px] text-ink-muted">
+                <p className="mt-2 text-[0.76rem] leading-relaxed text-ink-muted">
                   {history.length === 0 && activeJobsList.length === 0
-                    ? "翻译过的文档和进行中的后台任务会自动出现在这里，随时点击查看"
+                    ? "翻译历史与后台任务将显示在这里"
                     : "没有匹配的历史记录"}
                 </p>
               </div>

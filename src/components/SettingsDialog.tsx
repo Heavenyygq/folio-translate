@@ -105,28 +105,53 @@ const FREE_CHANNELS = [
 
 const ONE_CLICK_LOCAL_MODELS: {
   id: LocalLlmPresetId;
+  family: "qwen4" | "qwen35";
   label: string;
   tag: string;
   desc: string;
 }[] = [
   {
-    id: "qwen3.5-2b",
-    label: "Qwen3.5 2B",
-    tag: "推荐 · 约 1.3 GB",
-    desc: "最新轻量代 · 8G 内存普通电脑流畅跑",
+    id: "qwen4-9b",
+    family: "qwen4",
+    label: "Qwen4 9B 轻量版",
+    tag: "社区精简 · 3.1 GB",
+    desc: "社区剪枝 40 层 MoE + 压缩 PLE · 8–16G 内存直跑",
+  },
+  {
+    id: "qwen4-35b-lite",
+    family: "qwen4",
+    label: "Qwen4 35B-A3B Lite",
+    tag: "社区高配 · 14.9 GB",
+    desc: "REAP-224 单文件 · 仅激活 3B 参数 · 24G+ 内存精翻",
   },
   {
     id: "qwen3.5-4b",
+    family: "qwen35",
     label: "Qwen3.5 4B",
-    tag: "高质 · 约 2.5 GB",
-    desc: "最新主力代 · 16G 内存学术长句更精准",
+    tag: "推荐 · 2.6 GB",
+    desc: "中文稳健主力 · 16G 内存学术长句流畅",
+  },
+  {
+    id: "qwen3.5-9b",
+    family: "qwen35",
+    label: "Qwen3.5 9B",
+    tag: "高精 · 5.3 GB",
+    desc: "满血 9B 稠密双语 · 多语种专业文档极稳",
+  },
+  {
+    id: "qwen3.5-2b",
+    family: "qwen35",
+    label: "Qwen3.5 2B",
+    tag: "轻快 · 1.2 GB",
+    desc: "8G 轻薄本低内存流畅运行",
   },
 ];
 
 const LOCAL_LLM_PRESETS = [
-  { label: "Qwen3.5 4B（最新轻量）", model: "qwen3.5:4b", baseUrl: "http://localhost:11434/v1" },
-  { label: "Qwen3.5 9B（最新主力）", model: "qwen3.5:9b", baseUrl: "http://localhost:11434/v1" },
-  { label: "Qwen4 35B-A3B（最新 MoE）", model: "qwen4:35b-a3b", baseUrl: "http://localhost:11434/v1" },
+  { label: "Qwen4 9B 轻量版", model: "qwen4-9b", baseUrl: "http://localhost:1234/v1" },
+  { label: "Qwen4 35B-A3B Lite", model: "qwen4-35b-lite", baseUrl: "http://localhost:11434/v1" },
+  { label: "Qwen4 35B-A3B (Ollama)", model: "qwen4:35b-a3b", baseUrl: "http://localhost:11434/v1" },
+  { label: "Qwen3.5 9B", model: "qwen3.5:9b", baseUrl: "http://localhost:11434/v1" },
   { label: "LM Studio 默认", model: "local-model", baseUrl: "http://localhost:1234/v1" },
 ] as const;
 
@@ -170,7 +195,7 @@ const CUSTOM_API_PRESETS: {
     model: "qwen4-max",
     models: [
       { id: "qwen4-max", tier: "最新旗舰", tierTone: "flagship", desc: "Qwen4 原生多模态旗舰" },
-      { id: "qwen3.8-flash", tier: "最新极速", tierTone: "fast", desc: "Qwen3.8 高速 1M 上下文" },
+      { id: "qwen4-35b-a3b", tier: "最新稀疏", tierTone: "balanced", desc: "Qwen4 MoE 激活 3B · 1M 上下文" },
     ],
   },
   {
@@ -207,10 +232,10 @@ const CUSTOM_API_PRESETS: {
     label: "魔搭 ModelScope",
     badge: "国内",
     baseUrl: "https://api-inference.modelscope.cn/v1",
-    model: "Qwen/Qwen3.8-Max",
+    model: "Qwen/Qwen4-35B-A3B",
     models: [
-      { id: "Qwen/Qwen3.8-Max", tier: "最新旗舰", tierTone: "flagship", desc: "Qwen3.8 旗舰推理" },
-      { id: "Qwen/Qwen3.8-Flash", tier: "最新极速", tierTone: "fast", desc: "Qwen3.8 高速通道" },
+      { id: "Qwen/Qwen4-35B-A3B", tier: "Qwen4 MoE", tierTone: "flagship", desc: "Qwen4 开源主力 · 1M 上下文" },
+      { id: "Qwen/Qwen3.8-Flash", tier: "高速通道", tierTone: "fast", desc: "Qwen3.8 低延迟批量翻译" },
     ],
   },
   {
@@ -436,7 +461,7 @@ export function SettingsDialog({
   const [showGeminiKey, setShowGeminiKey] = useState(false);
   const [showOpenaiKey, setShowOpenaiKey] = useState(false);
   const [showCustomKey, setShowCustomKey] = useState(false);
-  const [selectedLocalPreset, setSelectedLocalPreset] = useState<LocalLlmPresetId>("qwen3.5-2b");
+  const [selectedLocalPreset, setSelectedLocalPreset] = useState<LocalLlmPresetId>("qwen4-9b");
   const [localLlmStatus, setLocalLlmStatus] = useState<LocalLlmStatus | null>(null);
   const [deployingLocalLlm, setDeployingLocalLlm] = useState(false);
   const [localLlmProgress, setLocalLlmProgress] = useState<LocalLlmProgressEvent | null>(null);
@@ -453,7 +478,15 @@ export function SettingsDialog({
     setLocalLlmError(null);
     void detectEngines().then(setEngines);
     void getCacheStats().then(setCacheStats);
-    void getLocalLlmStatus().then(setLocalLlmStatus);
+    void getLocalLlmStatus().then((st) => {
+      setLocalLlmStatus(st);
+      if (
+        st.activeModelId &&
+        ONE_CLICK_LOCAL_MODELS.some((m) => m.id === st.activeModelId)
+      ) {
+        setSelectedLocalPreset(st.activeModelId as LocalLlmPresetId);
+      }
+    });
     let unlisten: (() => void) | undefined;
     void subscribeLocalLlmEvents((ev) => setLocalLlmProgress(ev)).then((fn) => {
       unlisten = fn;
@@ -617,15 +650,15 @@ export function SettingsDialog({
       <Dialog.Portal>
         <Dialog.Overlay className="motion-overlay fixed inset-0 z-40 bg-black/28 backdrop-blur-[6px]" />
         <div className="pointer-events-none fixed inset-0 z-50 flex items-end justify-center p-0 md:items-center md:p-6">
-          <Dialog.Content className="motion-sheet md:motion-dialog acrylic-modal safe-bottom pointer-events-auto max-h-[92dvh] w-full max-w-[580px] overflow-y-auto rounded-t-[26px] rounded-b-none px-4 pt-3 pb-5 focus:outline-none md:max-h-[86vh] md:rounded-[var(--radius-shell)] md:p-6">
-          <div className="mx-auto mb-3 h-1 w-10 rounded-full bg-rule-strong/60 md:hidden" />
-          <div className="flex items-start justify-between pb-4">
+          <Dialog.Content className="motion-sheet md:motion-dialog acrylic-modal safe-bottom pointer-events-auto flex max-h-[92dvh] w-full max-w-[600px] flex-col overflow-hidden rounded-t-[26px] rounded-b-none focus:outline-none md:max-h-[86vh] md:rounded-[var(--radius-shell)]">
+          <div className="mx-auto mt-3 mb-2 h-1 w-10 shrink-0 rounded-full bg-rule-strong/60 md:hidden" />
+          <div className="flex shrink-0 items-start justify-between px-4 pt-3 pb-3.5 md:px-6 md:pt-5">
             <div>
-              <Dialog.Title className="font-editorial text-[22px] font-semibold text-ink">
+              <Dialog.Title className="font-editorial text-[1.35rem] font-semibold text-ink">
                 设置与个性外观
               </Dialog.Title>
-              <Dialog.Description className="mt-0.5 text-[13px] text-ink-muted">
-                配置 AI 连接、自定义 API、液态玻璃背景材质、圆角动效与本地缓存。
+              <Dialog.Description className="mt-0.5 text-[0.8rem] text-ink-muted">
+                AI 引擎、Qwen4 本地模型、材质主题与缓存
               </Dialog.Description>
             </div>
             <Dialog.Close asChild>
@@ -635,8 +668,8 @@ export function SettingsDialog({
             </Dialog.Close>
           </div>
 
-          <Tabs.Root defaultValue="provider">
-            <Tabs.List className="mb-5 grid grid-cols-3 gap-1 rounded-full border border-rule bg-linen p-1">
+          <Tabs.Root defaultValue="provider" className="flex min-h-0 flex-1 flex-col">
+            <Tabs.List className="mx-4 mb-4 grid shrink-0 grid-cols-3 gap-1 rounded-full border border-rule bg-linen p-1 md:mx-6">
               <Tabs.Trigger
                 value="provider"
                 className="rounded-full py-1.5 text-[13px] font-medium text-ink-secondary transition-[background-color,color,box-shadow] data-[state=active]:bg-sheet data-[state=active]:font-semibold data-[state=active]:text-lapis data-[state=active]:shadow-xs cursor-pointer"
@@ -657,6 +690,7 @@ export function SettingsDialog({
               </Tabs.Trigger>
             </Tabs.List>
 
+            <div className="min-h-0 flex-1 overflow-y-auto px-4 pb-5 md:px-6">
             <Tabs.Content value="provider" className="space-y-5">
               {/* Provider Selector Pills (Zero-Config Free, Offline Tiny, Cloud AI & Custom) */}
               <div
@@ -1074,50 +1108,98 @@ export function SettingsDialog({
               {(draft.activeProvider === "local_openai" || draft.activeProvider === "offline_tiny") && (
                 <div className="space-y-4 border-t border-rule pt-4">
                   {/* Flagship 1-Click Zero-Setup Local LLM Deploy Card */}
-                  <div className="space-y-3 rounded-2xl border border-lapis-rule/80 bg-lapis-tint/45 p-4">
+                  <div className="space-y-3.5 rounded-2xl border border-lapis-rule/80 bg-lapis-tint/40 p-4">
                     <div className="flex flex-wrap items-center justify-between gap-2">
                       <div>
-                        <div className="text-[14px] font-semibold text-ink">
-                          一键自动部署本地大模型（免装 Ollama）
+                        <div className="text-[0.9375rem] font-semibold text-ink">
+                          一键部署本地大模型（免装 Ollama）
                         </div>
-                        <p className="mt-0.5 text-[12px] text-ink-muted">
-                          自动下载独立推理引擎与最新 Qwen3.5 模型并后台静默运行，完全离线隐私
+                        <p className="mt-0.5 text-[0.75rem] text-ink-muted">
+                          自动下载最新 llama.cpp 引擎与 Qwen4 社区轻量版 / Qwen3.5 模型，纯本地离线隐私运行
                         </p>
                       </div>
                       {localLlmStatus?.running && (
-                        <span className="inline-flex items-center gap-1.5 rounded-full bg-verdigris-tint px-2.5 py-1 text-[11.5px] font-semibold text-verdigris">
+                        <span className="inline-flex items-center gap-1.5 rounded-full bg-verdigris-tint px-2.5 py-1 text-[0.72rem] font-semibold text-verdigris">
                           <span className="h-2 w-2 rounded-full bg-verdigris-solid" />
                           运行中 · {localLlmStatus.activeModelId}
                         </span>
                       )}
                     </div>
 
-                    <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
-                      {ONE_CLICK_LOCAL_MODELS.map((m) => {
-                        const active = selectedLocalPreset === m.id;
-                        return (
-                          <button
-                            key={m.id}
-                            type="button"
-                            disabled={deployingLocalLlm}
-                            onClick={() => setSelectedLocalPreset(m.id)}
-                            className={cn(
-                              "flex flex-col items-start rounded-xl border p-2.5 text-left transition-colors cursor-pointer disabled:opacity-60",
-                              active
-                                ? "border-lapis bg-sheet"
-                                : "border-rule bg-sheet/65 hover:border-rule-strong"
-                            )}
-                          >
-                            <div className="flex w-full items-center justify-between gap-1.5">
-                              <span className="text-[13px] font-semibold text-ink">{m.label}</span>
-                              <span className="rounded-full bg-lapis-tonal px-2 py-0.5 text-[10.5px] font-semibold text-lapis-on-tonal">
-                                {m.tag}
-                              </span>
-                            </div>
-                            <span className="mt-1 text-[11.5px] text-ink-muted">{m.desc}</span>
-                          </button>
-                        );
-                      })}
+                    {/* Qwen4 Community Lightweight Tier */}
+                    <div className="space-y-2">
+                      <div className="flex items-center justify-between text-[0.72rem] font-semibold text-ink-secondary">
+                        <span className="inline-flex items-center gap-1.5">
+                          <span className="h-1.5 w-1.5 rounded-full bg-lapis" />
+                          Qwen4 社区轻量版
+                        </span>
+                        <span className="font-normal text-ink-muted">混合稀疏 MoE · 自动升级 Qwen4 引擎</span>
+                      </div>
+                      <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+                        {ONE_CLICK_LOCAL_MODELS.filter((m) => m.family === "qwen4").map((m) => {
+                          const active = selectedLocalPreset === m.id;
+                          return (
+                            <button
+                              key={m.id}
+                              type="button"
+                              disabled={deployingLocalLlm}
+                              onClick={() => setSelectedLocalPreset(m.id)}
+                              className={cn(
+                                "flex flex-col items-start rounded-xl border p-3 text-left transition-colors cursor-pointer disabled:opacity-60",
+                                active
+                                  ? "border-lapis bg-sheet shadow-xs"
+                                  : "border-rule bg-sheet/70 hover:border-rule-strong hover:bg-sheet"
+                              )}
+                            >
+                              <div className="flex w-full items-center justify-between gap-1.5">
+                                <span className="text-[0.8125rem] font-semibold text-ink">{m.label}</span>
+                                <span className="shrink-0 rounded-full bg-lapis-tonal px-2 py-0.5 text-[0.65rem] font-semibold text-lapis-on-tonal tabular-nums">
+                                  {m.tag}
+                                </span>
+                              </div>
+                              <span className="mt-1 text-[0.72rem] leading-snug text-ink-muted">{m.desc}</span>
+                            </button>
+                          );
+                        })}
+                      </div>
+                    </div>
+
+                    {/* Qwen3.5 Steady Bilingual Tier */}
+                    <div className="space-y-2">
+                      <div className="flex items-center justify-between text-[0.72rem] font-semibold text-ink-secondary">
+                        <span className="inline-flex items-center gap-1.5">
+                          <span className="h-1.5 w-1.5 rounded-full bg-verdigris-solid" />
+                          Qwen3.5 双语稳健版
+                        </span>
+                        <span className="font-normal text-ink-muted">国内魔搭直连高速下载</span>
+                      </div>
+                      <div className="grid grid-cols-1 gap-2 sm:grid-cols-3">
+                        {ONE_CLICK_LOCAL_MODELS.filter((m) => m.family === "qwen35").map((m) => {
+                          const active = selectedLocalPreset === m.id;
+                          return (
+                            <button
+                              key={m.id}
+                              type="button"
+                              disabled={deployingLocalLlm}
+                              onClick={() => setSelectedLocalPreset(m.id)}
+                              className={cn(
+                                "flex flex-col items-start rounded-xl border p-2.5 text-left transition-colors cursor-pointer disabled:opacity-60",
+                                active
+                                  ? "border-lapis bg-sheet shadow-xs"
+                                  : "border-rule bg-sheet/65 hover:border-rule-strong hover:bg-sheet"
+                              )}
+                            >
+                              <div className="flex w-full items-center justify-between gap-1">
+                                <span className="text-[0.8rem] font-semibold text-ink">{m.label}</span>
+                                <span className="shrink-0 rounded-full bg-verdigris-tint px-1.5 py-0.5 text-[0.625rem] font-semibold text-verdigris tabular-nums">
+                                  {m.tag}
+                                </span>
+                              </div>
+                              <span className="mt-1 text-[0.7rem] leading-snug text-ink-muted">{m.desc}</span>
+                            </button>
+                          );
+                        })}
+                      </div>
                     </div>
 
                     {localLlmProgress && (
@@ -1765,9 +1847,10 @@ export function SettingsDialog({
                 </div>
               </div>
             </Tabs.Content>
+            </div>
           </Tabs.Root>
 
-          <div className="mt-6 flex items-center justify-end gap-2.5 border-t border-rule pt-4">
+          <div className="flex shrink-0 items-center justify-end gap-2.5 border-t border-rule bg-sheet/40 px-4 py-3.5 backdrop-blur-md md:px-6">
             <Button variant="ghost" onClick={() => onOpenChange(false)}>
               取消
             </Button>

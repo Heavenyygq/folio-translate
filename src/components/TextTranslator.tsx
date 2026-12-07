@@ -401,7 +401,7 @@ export function TextTranslator({
                 aria-label="源语言"
                 value={sourceLang}
                 onChange={(e) => setSourceLang(e.target.value)}
-                className="h-9 w-full appearance-none bg-transparent pl-2 pr-6 text-center text-[14px] font-semibold text-ink focus:outline-none cursor-pointer md:h-7 md:w-auto md:text-left md:text-[13px]"
+                className="folio-select h-9 w-full appearance-none bg-transparent pl-2 pr-6 text-center text-[14px] font-semibold text-ink focus:outline-none cursor-pointer md:h-7 md:w-auto md:text-left md:text-[13px]"
               >
                 {LANGUAGES.map((l) => (
                   <option key={l.code} value={l.code}>
@@ -432,7 +432,7 @@ export function TextTranslator({
                 aria-label="目标语言"
                 value={targetLang}
                 onChange={(e) => setTargetLang(e.target.value)}
-                className="h-9 w-full appearance-none bg-transparent pl-2 pr-6 text-center text-[14px] font-semibold text-lapis focus:outline-none cursor-pointer md:h-7 md:w-auto md:text-left md:text-[13px]"
+                className="folio-select h-9 w-full appearance-none bg-transparent pl-2 pr-6 text-center text-[14px] font-semibold text-lapis focus:outline-none cursor-pointer md:h-7 md:w-auto md:text-left md:text-[13px]"
               >
                 {TARGET_LANGUAGES.map((l) => (
                   <option key={l.code} value={l.code}>
@@ -494,7 +494,7 @@ export function TextTranslator({
             )}
           </div>
 
-          <div className="hidden h-4 w-px bg-rule md:block" />
+          <div className="hidden h-4 w-px bg-rule xl:block" />
 
           {/* Sample Chips: single-row scroll on mobile, inline on desktop */}
           <div className="no-scrollbar flex items-center gap-1.5 overflow-x-auto md:flex-wrap">
@@ -534,13 +534,15 @@ export function TextTranslator({
             type="button"
             onClick={onOpenSettings}
             title="点击切换模型或配置自定义 API"
-            className="hidden items-center gap-1.5 rounded-full border border-rule bg-sheet/80 px-3 py-1.5 text-[12.5px] font-medium text-ink-secondary transition-colors hover:border-rule-strong hover:bg-sheet hover:text-ink lg:inline-flex cursor-pointer"
+            className="hidden items-center gap-1.5 rounded-full border border-rule bg-sheet/80 px-3 py-1.5 text-[12.5px] font-medium text-ink-secondary transition-colors hover:border-rule-strong hover:bg-sheet hover:text-ink xl:inline-flex cursor-pointer"
           >
-            <ProviderIcon provider={config.activeProvider} className="h-3.5 w-3.5" />
-            <span className="font-semibold text-ink">
+            <ProviderIcon provider={config.activeProvider} className="h-3.5 w-3.5 shrink-0" />
+            <span className="font-semibold text-ink whitespace-nowrap">
               {getProviderLabel(config.activeProvider, config.credentials.customLabel)}
             </span>
-            <span className="text-ink-muted">· {getActiveModelName(config)}</span>
+            <span className="hidden max-w-[140px] truncate text-ink-muted 2xl:inline">
+              · {getActiveModelName(config)}
+            </span>
           </button>
           <Button
             variant="brand"
@@ -563,9 +565,9 @@ export function TextTranslator({
               className="h-12 w-12 shrink-0 rounded-lg border border-rule object-cover"
             />
             <div className="min-w-0">
-              <div className="text-[12.5px] font-semibold text-ink">拍照 / 图片识图模式</div>
-              <div className="truncate text-[11.5px] text-ink-muted">
-                已自动提取图中文字并同步译文，可继续编辑原文重译
+              <div className="text-[0.8rem] font-semibold text-ink">图片识字模式</div>
+              <div className="truncate text-[0.72rem] text-ink-muted">
+                已提取图中文字并翻译，可直接修改原文重译
               </div>
             </div>
           </div>
@@ -580,10 +582,10 @@ export function TextTranslator({
         </div>
       )}
 
-      {/* Dual-Pane Canvas: Scroll-Friendly Vertical Cards on Mobile, Split-Pane on Desktop */}
-      <div className="mica-sheet grid min-h-0 flex-1 grid-cols-1 rounded-[var(--radius-shell)] border border-rule md:grid-cols-2 md:overflow-hidden">
+      {/* Dual-Pane Canvas: Stacked on Narrow Windows, Split-Pane on Wide Desktop */}
+      <div className="mica-sheet grid min-h-0 flex-1 grid-cols-1 overflow-y-auto rounded-[var(--radius-shell)] border border-rule lg:grid-cols-2 lg:overflow-hidden">
         {/* Source Pane */}
-        <div className="flex min-h-[168px] flex-col border-b border-rule md:min-h-0 md:border-r md:border-b-0">
+        <div className="flex min-h-[180px] flex-col border-b border-rule lg:min-h-0 lg:border-r lg:border-b-0">
           <div className="flex items-center justify-between border-b border-rule/80 px-4 py-2.5 text-[13px] md:px-5 md:py-3">
             <span className="inline-flex items-center gap-2 font-semibold text-ink-secondary">
               <span className="h-2 w-2 rounded-full bg-vermilion-solid" />
@@ -640,16 +642,16 @@ export function TextTranslator({
                 void handleTranslate();
               }
             }}
-            placeholder="输入、粘贴或点击上方「拍照译」..."
-            className="min-h-[120px] flex-1 resize-none bg-transparent p-4 text-[16px] leading-[1.75] text-ink placeholder:text-ink-muted/65 focus:outline-none md:min-h-0 md:p-6 md:leading-[1.82]"
+            placeholder="输入或粘贴原文，Ctrl + Enter 立即翻译..."
+            className="min-h-[120px] flex-1 resize-none bg-transparent p-4 text-[1.03rem] leading-[1.82] text-ink placeholder:text-ink-muted/65 focus:outline-none md:min-h-0 md:p-7"
           />
 
-          {/* Mobile Thumb-Zone Primary Translate Bar */}
+          {/* Bottom Status Bar */}
           <div className="flex items-center justify-between gap-3 border-t border-rule/70 px-4 py-2.5 text-[12px] text-ink-muted tabular-nums md:px-5">
-            <span className="hidden items-center gap-1.5 md:inline-flex">
+            <span className="hidden items-center gap-1.5 whitespace-nowrap md:inline-flex">
               <kbd className="keycap">Ctrl</kbd> + <kbd className="keycap">Enter</kbd> 快速翻译
             </span>
-            <span className="md:ml-auto">{sourceText.length} 字</span>
+            <span className="whitespace-nowrap md:ml-auto">{sourceText.length} 字</span>
             <Button
               variant="brand"
               size="sm"
@@ -720,7 +722,7 @@ export function TextTranslator({
               </div>
             )}
           </div>
-          <div className="flex-1 overflow-auto p-4 text-[16px] leading-[1.78] whitespace-pre-wrap text-ink md:p-6 md:leading-[1.82]">
+          <div className="flex-1 overflow-auto p-4 text-[1.03rem] leading-[1.84] whitespace-pre-wrap text-ink md:p-7">
             {loading ? (
               <div className="space-y-3 pt-1">
                 <div className="inline-flex items-center gap-2 text-[13.5px] font-medium text-lapis">

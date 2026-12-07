@@ -671,31 +671,42 @@
   background: color-mix(in srgb, var(--color-ink-muted) 55%, transparent);
 }
 
-/* Bilingual Prose */
+/* Bilingual Prose & Editorial Typography */
+.font-editorial {
+  font-family: var(--font-display);
+  text-wrap: balance;
+  letter-spacing: -0.02em;
+}
 .folio-prose {
-  font-size: var(--reader-font-size, 16px);
-  line-height: 1.82;
+  font-size: var(--reader-font-size, 1rem);
+  line-height: 1.85;
   color: var(--color-ink);
+  text-wrap: pretty;
+  overflow-wrap: anywhere;
+  font-kerning: normal;
+  font-feature-settings: "kern" 1, "liga" 1;
 }
 .folio-prose h1,
 .folio-prose h2 {
   font-family: var(--font-display);
-  font-size: calc(var(--reader-font-size, 16px) * 1.3);
-  font-weight: 600;
-  letter-spacing: -0.01em;
-  line-height: 1.36;
-  margin: 0 0 0.7rem;
+  font-size: calc(var(--reader-font-size, 1rem) * 1.28);
+  font-weight: 650;
+  letter-spacing: -0.015em;
+  line-height: 1.35;
+  text-wrap: balance;
+  margin: 0 0 0.72em;
   color: var(--color-ink);
 }
 .folio-prose h3 {
   font-family: var(--font-display);
-  font-size: calc(var(--reader-font-size, 16px) * 1.12);
+  font-size: calc(var(--reader-font-size, 1rem) * 1.12);
   font-weight: 600;
-  margin: 0 0 0.5rem;
+  text-wrap: balance;
+  margin: 0 0 0.55em;
   color: var(--color-ink);
 }
 .folio-prose p {
-  margin: 0 0 0.9rem;
+  margin: 0 0 1em;
 }
 .folio-prose p:last-child,
 .folio-prose ul:last-child,
@@ -1156,4 +1167,18 @@
 }
 .no-scrollbar::-webkit-scrollbar {
   display: none;
+}
+
+/* Strip native Windows/Chromium select chevron cleanly so custom Lucide icon never doubles */
+select.folio-select {
+  appearance: none !important;
+  -webkit-appearance: none !important;
+  -moz-appearance: none !important;
+  background-image: none !important;
+}
+select.folio-select::picker-icon {
+  display: none !important;
+}
+select.folio-select::-ms-expand {
+  display: none !important;
 }

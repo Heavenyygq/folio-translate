@@ -210,7 +210,14 @@ export interface CacheStats {
   totalHits: number;
 }
 
-export type LocalLlmPresetId = "qwen3.5-2b" | "qwen3.5-4b" | "qwen3-0.6b" | "qwen3-1.7b";
+export type LocalLlmPresetId =
+  | "qwen4-9b"
+  | "qwen4-35b-lite"
+  | "qwen3.5-2b"
+  | "qwen3.5-4b"
+  | "qwen3.5-9b"
+  | "qwen3-0.6b"
+  | "qwen3-1.7b";
 
 export interface LocalLlmStatus {
   installed: boolean;

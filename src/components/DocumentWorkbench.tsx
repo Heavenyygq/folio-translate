@@ -129,31 +129,31 @@ const SUPPORTED_FORMATS = [
   {
     code: "PDF",
     name: "PDF",
-    detail: "公式与多栏保排版",
+    detail: "公式与多栏",
     swatch: "bg-vermilion-solid",
   },
   {
     code: "Word",
     name: "Word",
-    detail: "样式与表格保排版",
+    detail: "样式与表格",
     swatch: "bg-lapis",
   },
   {
     code: "PPT",
     name: "PPT",
-    detail: "逐页幻灯片保排版",
+    detail: "逐页幻灯片",
     swatch: "bg-ochre-solid",
   },
   {
     code: "Markdown",
     name: "Markdown",
-    detail: "代码块与表格保护",
+    detail: "代码与表格",
     swatch: "bg-verdigris-solid",
   },
   {
     code: "Image",
-    name: "图片翻译",
-    detail: "PNG/JPG/WEBP · 含 PDF 插图",
+    name: "图片",
+    detail: "离线识字译",
     swatch: "bg-lapis",
   },
 ];
@@ -662,9 +662,9 @@ export function DocumentWorkbench({
       {currentStep === 1 && (
         <div
           key="step-1"
-          className="motion-enter flex flex-1 items-start justify-center overflow-y-auto px-3 py-3 md:items-center md:px-6 md:py-6"
+          className="motion-enter flex flex-1 flex-col overflow-y-auto px-4 py-4 md:px-8 md:py-6"
         >
-          <div className="w-full max-w-[820px] space-y-3 md:space-y-4">
+          <div className="mx-auto my-auto w-full max-w-[880px] space-y-3.5 md:space-y-4">
             {/* Top Floating Utility Strip: Language Pair Pill + Active Engine Pill */}
             <div className="flex flex-col gap-2.5 md:flex-row md:flex-wrap md:items-center md:justify-between md:gap-3">
               <div className="mica-surface grid w-full grid-cols-[1fr_auto_1fr] items-center gap-1 rounded-full border px-2 py-1.5 md:inline-flex md:w-auto">
@@ -674,7 +674,7 @@ export function DocumentWorkbench({
                     aria-label="源语言"
                     value={sourceLang}
                     onChange={(e) => setSourceLang(e.target.value)}
-                    className="h-9 w-full appearance-none bg-transparent pl-2 pr-6 text-center text-[14px] font-semibold text-ink focus:outline-none cursor-pointer md:h-8 md:w-auto md:pr-7 md:text-left md:text-[13.5px]"
+                    className="folio-select h-9 w-full appearance-none bg-transparent pl-2 pr-6 text-center text-[14px] font-semibold text-ink focus:outline-none cursor-pointer md:h-8 md:w-auto md:pr-7 md:text-left md:text-[13.5px]"
                   >
                     {LANGUAGES.map((l) => (
                       <option key={l.code} value={l.code}>
@@ -705,7 +705,7 @@ export function DocumentWorkbench({
                     aria-label="目标语言"
                     value={targetLang}
                     onChange={(e) => setTargetLang(e.target.value)}
-                    className="h-9 w-full appearance-none bg-transparent pl-2 pr-6 text-center text-[14px] font-semibold text-lapis focus:outline-none cursor-pointer md:h-8 md:w-auto md:pr-7 md:text-left md:text-[13.5px]"
+                    className="folio-select h-9 w-full appearance-none bg-transparent pl-2 pr-6 text-center text-[14px] font-semibold text-lapis focus:outline-none cursor-pointer md:h-8 md:w-auto md:pr-7 md:text-left md:text-[13.5px]"
                   >
                     {TARGET_LANGUAGES.map((l) => (
                       <option key={l.code} value={l.code}>
@@ -754,17 +754,17 @@ export function DocumentWorkbench({
                   </div>
                 )}
 
-                <h1 className="font-editorial mt-4 text-[21px] font-bold tracking-[-0.02em] text-ink md:mt-5 md:text-[24px]">
-                  <span className="md:hidden">导入手机文档或相册图片</span>
+                <h1 className="font-editorial mt-4 text-[1.35rem] font-bold tracking-[-0.02em] text-ink md:mt-5 md:text-[1.65rem]">
+                  <span className="md:hidden">导入文档或图片</span>
                   <span className="hidden md:inline">
-                    {isDragging ? "松开鼠标即可载入文档" : "拖放文档到此处开始翻译"}
+                    {isDragging ? "松开鼠标载入文档" : "拖放文档，保留原版双语对照"}
                   </span>
                 </h1>
-                <p className="mt-1.5 max-w-md text-[13px] text-ink-muted md:text-[13.5px]">
-                  一次翻译生成结构化双语文档，随后自由切换上下对照、纯译文等四种排版，不重复消耗额度
+                <p className="mt-2 max-w-lg text-[0.875rem] leading-relaxed text-ink-muted">
+                  一次翻译，四种排版即时切换，不重复消耗额度
                 </p>
 
-                <div className="mt-5 flex w-full flex-col gap-2.5 sm:w-auto sm:flex-row sm:flex-wrap sm:items-center sm:justify-center md:mt-6 md:gap-3">
+                <div className="mt-6 flex w-full flex-col gap-2.5 sm:w-auto sm:flex-row sm:flex-wrap sm:items-center sm:justify-center md:mt-7 md:gap-3">
                   <Button
                     variant="brand"
                     size="lg"
@@ -772,16 +772,16 @@ export function DocumentWorkbench({
                     onClick={() => void handlePickFile()}
                   >
                     <FolderOpen className="h-4 w-4" strokeWidth={1.8} />
-                    选择文档 (PDF / Word / PPT)
+                    选择文档
                   </Button>
                   <Button
                     variant="secondary"
                     size="lg"
-                    className="w-full sm:w-auto md:hidden"
+                    className="w-full sm:w-auto"
                     onClick={() => void handlePickImage()}
                   >
                     <ImageIcon className="h-4 w-4" strokeWidth={1.8} />
-                    从相册选图翻译
+                    导入图片
                   </Button>
                   <Button
                     variant="outline"
@@ -790,22 +790,26 @@ export function DocumentWorkbench({
                     onClick={() => void handlePickFile("demo://Folio-Architecture-Paper.md")}
                   >
                     <Sparkles className="h-4 w-4" strokeWidth={1.8} />
-                    体验示例文档
+                    示例文档
                   </Button>
                 </div>
 
-                {/* Clean Format Capability Pills */}
-                <div className="mt-6 flex flex-wrap items-center justify-center gap-1.5 md:mt-8 md:gap-2">
+                {/* Auto-Fit Format Capability Grid (5 cols on wide desktop, clean wrap on narrow panes) */}
+                <div className="mt-7 grid w-full max-w-[720px] grid-cols-[repeat(auto-fit,minmax(112px,1fr))] gap-2 md:mt-8">
                   {SUPPORTED_FORMATS.map((fmt) => (
                     <button
                       key={fmt.code}
                       type="button"
-                      onClick={() => void handlePickFile()}
-                      className="inline-flex items-center gap-1.5 rounded-full border border-rule bg-sheet/75 px-2.5 py-1 text-[11.5px] text-ink-secondary transition-[border-color,background-color,transform] duration-150 hover:-translate-y-0.5 hover:border-rule-strong hover:bg-sheet hover:text-ink cursor-pointer md:gap-2 md:px-3 md:text-[12px]"
+                      onClick={() =>
+                        void (fmt.code === "Image" ? handlePickImage() : handlePickFile())
+                      }
+                      className="flex min-w-0 flex-col items-start rounded-[var(--radius-control)] border border-rule bg-sheet/75 px-3 py-2.5 text-left transition-[border-color,background-color,transform] duration-150 hover:-translate-y-0.5 hover:border-rule-strong hover:bg-sheet cursor-pointer"
                     >
-                      <span className={`h-2 w-2 rounded-full ${fmt.swatch}`} />
-                      <span className="font-semibold text-ink">{fmt.name}</span>
-                      <span className="hidden text-ink-muted sm:inline">{fmt.detail}</span>
+                      <span className="inline-flex items-center gap-1.5 whitespace-nowrap text-[0.8rem] font-semibold text-ink">
+                        <span className={`h-2 w-2 shrink-0 rounded-full ${fmt.swatch}`} />
+                        {fmt.name}
+                      </span>
+                      <span className="mt-0.5 whitespace-nowrap text-[0.7rem] text-ink-muted">{fmt.detail}</span>
                     </button>
                   ))}
                 </div>
@@ -904,9 +908,9 @@ export function DocumentWorkbench({
                     {getProviderLabel(config.activeProvider, config.credentials.customLabel)}
                   </span>
                 </div>
-                <div className="mt-2 flex items-center gap-2 text-[13.5px] text-ink-secondary">
+                <div className="mt-2 flex items-center gap-2 text-[0.84rem] text-ink-secondary">
                   <Database className="h-4 w-4 shrink-0 text-verdigris" strokeWidth={1.6} />
-                  <span>自动保存进度，平稳速度防报错</span>
+                  <span>断点续传 · 自动限流防报错</span>
                 </div>
               </div>
             </div>
@@ -917,11 +921,11 @@ export function DocumentWorkbench({
                 <div className="flex items-center gap-2.5">
                   <ImageIcon className="h-4 w-4 shrink-0 text-lapis" strokeWidth={1.8} />
                   <div>
-                    <div className="text-[13px] font-semibold text-ink">
-                      同时识别并翻译 PDF 中的图片与表格文字
+                    <div className="text-[0.84rem] font-semibold text-ink">
+                      同时识别 PDF 插图与扫描件文字
                     </div>
-                    <div className="text-[11.5px] text-ink-muted">
-                      自动提取 PDF 插图/扫描件文字（系统离线 OCR），译文按页码附带在双语视图中
+                    <div className="text-[0.75rem] text-ink-muted">
+                      离线 OCR 提取图中文字并按页附带译文
                     </div>
                   </div>
                 </div>
@@ -1074,14 +1078,14 @@ export function DocumentWorkbench({
               </div>
 
               {/* 1. 4 Layout Cards with Tactile Feedback */}
-              <div className="p-5">
-                <div className="mb-3 flex items-center justify-between">
-                  <span className="text-[12px] font-semibold tracking-[0.04em] text-ink-muted">
+              <div className="p-4">
+                <div className="mb-2.5 flex items-center justify-between">
+                  <span className="text-[0.75rem] font-semibold tracking-[0.04em] text-ink-muted">
                     排版模式
                   </span>
-                  <span className="text-[11px] text-ink-muted/80">1–4 切换</span>
+                  <span className="text-[0.7rem] text-ink-muted/80">1–4 切换</span>
                 </div>
-                <div className="space-y-2">
+                <div className="space-y-1.5">
                   {LAYOUT_CARDS.map((card, cardIdx) => {
                     const active = layoutMode === card.id;
                     return (
@@ -1132,9 +1136,9 @@ export function DocumentWorkbench({
 
               {/* 2. Animated Order Swap Section */}
               {layoutMode !== "translated_only" && (
-                <div className="p-5">
-                  <div className="mb-3 flex items-center justify-between">
-                    <span className="text-[12px] font-semibold tracking-[0.04em] text-ink-muted">
+                <div className="p-4">
+                  <div className="mb-2.5 flex items-center justify-between">
+                    <span className="text-[0.75rem] font-semibold tracking-[0.04em] text-ink-muted">
                       原译顺序
                     </span>
                     <kbd className="keycap opacity-70">S</kbd>
@@ -1201,8 +1205,8 @@ export function DocumentWorkbench({
 
               {/* 3. Page Directory with Flash Highlight Feedback */}
               {pageToc.length > 0 && (
-                <div className="p-5">
-                  <div className="mb-2.5 text-[12px] font-semibold tracking-[0.04em] text-ink-muted">
+                <div className="p-4">
+                  <div className="mb-2 text-[0.75rem] font-semibold tracking-[0.04em] text-ink-muted">
                     文档目录
                   </div>
                   <div className="space-y-1">

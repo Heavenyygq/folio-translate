@@ -22,9 +22,9 @@ function segmentToMarkdown(seg: BilingualSegment, useTarget: boolean): string {
 export type ReaderFontScale = "normal" | "comfortable" | "large";
 
 const FONT_SIZE_MAP: Record<ReaderFontScale, string> = {
-  normal: "15px",
-  comfortable: "16.5px",
-  large: "18px",
+  normal: "0.95rem",
+  comfortable: "1.0625rem",
+  large: "1.1875rem",
 };
 
 
@@ -72,17 +72,17 @@ export function BilingualSpreadView({
 
   if (layoutMode === "translated_only") {
     return (
-      <div style={readerStyle} className="mx-auto max-w-[780px] space-y-6 pb-16">
+      <div style={readerStyle} className="mx-auto max-w-[840px] space-y-6 pb-16">
         {pages.map(([pageIdx, segs]) => (
           <article
             id={`folio-page-${pageIdx}`}
             key={pageIdx}
-            className="mica-sheet overflow-hidden rounded-[var(--radius-card)] border border-rule"
+            className="mica-sheet overflow-hidden rounded-[var(--radius-card)] border border-rule border-t-2 border-t-lapis"
           >
-            <header className="flex items-center justify-between border-b border-rule bg-lapis-tint/65 px-9 py-3 text-[13px]">
-              <span className="inline-flex items-center gap-2 font-medium text-lapis">
-                <span className="h-2 w-2 bg-lapis" />
-                仅译文版 · 目标译文
+            <header className="flex items-center justify-between border-b border-rule bg-lapis-tint/60 px-8 py-3 text-[0.8125rem]">
+              <span className="inline-flex items-center gap-2 font-semibold text-lapis">
+                <span className="h-2 w-2 rounded-full bg-lapis" />
+                仅译文
               </span>
               <div className="flex items-center gap-3">
                 <button
@@ -121,11 +121,11 @@ export function BilingualSpreadView({
 
   if (layoutMode === "side_by_side") {
     const [leftCol, rightCol] = pair(
-      { title: "原文 · 原稿", isTarget: false },
-      { title: "译文 · 目标语言", isTarget: true }
+      { title: "原文", isTarget: false },
+      { title: "译文", isTarget: true }
     );
     return (
-      <div style={readerStyle} className="mx-auto max-w-[1160px] space-y-6 pb-16">
+      <div style={readerStyle} className="mx-auto max-w-[1240px] space-y-6 pb-16">
         {pages.map(([pageIdx, segs]) => (
           <section
             id={`folio-page-${pageIdx}`}
@@ -234,33 +234,33 @@ export function BilingualSpreadView({
 
   if (layoutMode === "top_bottom") {
     return (
-      <div style={readerStyle} className="mx-auto max-w-[820px] space-y-6 pb-16">
+      <div style={readerStyle} className="mx-auto max-w-[840px] space-y-6 pb-16">
         {pages.map(([pageIdx, segs]) => (
           <section
             id={`folio-page-${pageIdx}`}
             key={pageIdx}
             className="mica-sheet overflow-hidden rounded-[var(--radius-card)] border border-rule"
           >
-            <header className="flex items-baseline justify-between border-b border-rule bg-linen/65 px-4 py-2.5 text-[12.5px] md:px-9 md:py-3 md:text-[13px]">
-              <span className="font-medium text-ink">
-                上下逐段对照 · {order === "source_first" ? "原文在上，译文在下" : "译文在上，原文在下"}
+            <header className="flex items-baseline justify-between border-b border-rule bg-linen/65 px-4 py-2.5 text-[0.8125rem] md:px-9 md:py-3">
+              <span className="font-semibold text-ink">
+                上下对照 · {order === "source_first" ? "原文在上" : "译文在上"}
               </span>
-              <span className="shrink-0 text-[12px] font-medium text-ink-muted tabular-nums md:text-[13px]">
+              <span className="shrink-0 text-[0.78rem] font-medium text-ink-muted tabular-nums">
                 第 {pageIdx + 1} / {pages.length} 页
               </span>
             </header>
 
-            <div className="divide-y divide-rule px-3.5 py-2 sm:px-8 md:px-11">
+            <div className="divide-y divide-rule px-3.5 py-2 sm:px-8 md:px-10">
               {segs.map((seg) => {
                 const [top, bottom] = pair(
                   {
-                    label: "原文 · 原稿",
+                    label: "原文",
                     md: segmentToMarkdown(seg, false),
                     raw: seg.sourceText,
                     isTarget: false,
                   },
                   {
-                    label: "译文 · 目标语言",
+                    label: "译文",
                     md: segmentToMarkdown(seg, true),
                     raw: seg.targetText || seg.sourceText,
                     isTarget: true,
@@ -331,7 +331,7 @@ export function BilingualSpreadView({
 
   // alternating_pages: full original leaf followed by full translated leaf
   return (
-    <div style={readerStyle} className="mx-auto max-w-[780px] space-y-6 pb-16">
+    <div style={readerStyle} className="mx-auto max-w-[840px] space-y-6 pb-16">
       {pages.map(([pageIdx, segs]) => {
         const srcSheet = {
           key: `${pageIdx}-src`,
