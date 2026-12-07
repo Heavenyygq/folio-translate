@@ -1,13 +1,13 @@
 import { useEffect, useRef, useState } from "react";
-import * as pdfjsLib from "pdfjs-dist";
-import type { PDFDocumentProxy, RenderTask } from "pdfjs-dist";
+import * as pdfjsLib from "pdfjs-dist/legacy/build/pdf.mjs";
+import type { PDFDocumentProxy, RenderTask } from "pdfjs-dist/types/src/display/api";
 import { Loader2, Maximize2, ZoomIn, ZoomOut } from "lucide-react";
 import { readBinaryFile } from "@/lib/ipc";
 import { PDFJS_ASSETS_BASE } from "@/lib/pdfLayoutExtractor";
 import { cn } from "@/lib/utils";
 
 pdfjsLib.GlobalWorkerOptions.workerSrc = new URL(
-  "pdfjs-dist/build/pdf.worker.min.mjs",
+  "pdfjs-dist/legacy/build/pdf.worker.min.mjs",
   import.meta.url
 ).toString();
 
