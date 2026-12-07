@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react";
+import { lazy, Suspense, useEffect, useMemo, useState } from "react";
 import {
   ArrowLeft,
   ArrowLeftRight,
@@ -9,6 +9,7 @@ import {
   ChevronRight,
   Clock,
   Download,
+  Eye,
   FileText,
   FolderPlus,
   List,
@@ -20,6 +21,7 @@ import type {
   AppConfig,
   BilingualDocumentArtifact,
   BilingualOrder,
+  ComposedOutput,
   DocumentMeta,
   DocumentTranslateRequest,
   LayoutMode,
@@ -27,9 +29,11 @@ import type {
 import type { ActiveDocumentJob } from "@/lib/jobs";
 import type { DocumentHistoryEntry } from "@/lib/history";
 import {
+  composePreview,
   exportComposedDocument,
   getDocumentArtifact,
   inspectDocument,
+  isTauriRuntime,
   pickDocumentFile,
   pickImageFile,
 } from "@/lib/ipc";
@@ -47,6 +51,10 @@ import {
   WordArtIcon,
   type SpecimenPreviewMode,
 } from "@/mobile/FolioIcons";
+
+const PdfPreview = lazy(() =>
+  import("@/components/preview/PdfPreview").then((m) => ({ default: m.PdfPreview }))
+);
 
 const MOBILE_LAYOUTS: { id: LayoutMode; label: string; desc: string }[] = [
   { id: "top_bottom", label: "上下逐段对照", desc: "竖屏逐段精读，手机阅读最佳体验" },
@@ -101,25 +109,40 @@ export function MobileDocumentTab({
   const [selectedMeta, setSelectedMeta] = useState<DocumentMeta | null>(null);
   const [artifact, setArtifact] = useState<BilingualDocumentArtifact | null>(null);
   const [starting, setStarting] = useState(false);
+  const [startingHint, setStartingHint] = useState<string | null>(null);
+  const [previewOriginalPdf, setPreviewOriginalPdf] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
   // Reader state
-  const [layoutMode, setLayoutMode] = useState<LayoutMode>("top_bottom");
+  const [layoutMode, setLayoutMode] = useState<LayoutMode>("translated_only");
   const [order, setOrder] = useState<BilingualOrder>("source_first");
   const [fontScale, setFontScale] = useState<ReaderFontScale>("comfortable");
+  const [readerView, setReaderView] = useState<"pdf" | "spread">("pdf");
+  const [composed, setComposed] = useState<ComposedOutput | null>(null);
+  const [composing, setComposing] = useState(false);
+  const [pdfPageCount, setPdfPageCount] = useState(0);
+  const [jumpToPage, setJumpToPage] = useState<{ pageIndex: number; seq: number } | null>(null);
   const [readerSheet, setReaderSheet] = useState<"layout" | "toc" | null>(null);
   const [exporting, setExporting] = useState(false);
 
   const displayMeta = focusedJob?.meta ?? selectedMeta;
-  const isFullScreenReader = Boolean(artifact);
+  const isFullScreenReader = Boolean(artifact) || previewOriginalPdf;
+  const canRenderNativePdf =
+    Boolean(artifact) &&
+    artifact?.meta.format === "pdf" &&
+    isTauriRuntime() &&
+    !artifact.jobId.startsWith("demo-");
 
-  // Back-stack integration: Reader/Confirm exits to Document Home; Reader Sheet closes first (LIFO).
+  // Back-stack integration: Reader/Confirm exits to Document Home; Reader Sheet & Original Preview close first (LIFO).
   useMobileBackHandler(Boolean(artifact || displayMeta), () => {
     onClearFocusedJob();
     setSelectedMeta(null);
     setArtifact(null);
+    setComposed(null);
+    setPreviewOriginalPdf(false);
     setError(null);
   });
+  useMobileBackHandler(previewOriginalPdf, () => setPreviewOriginalPdf(false));
   useMobileBackHandler(readerSheet !== null, () => setReaderSheet(null));
 
   useEffect(() => {
@@ -132,9 +155,19 @@ export function MobileDocumentTab({
     const { artifact: art } = completedOpenRequest;
     setSelectedMeta(art.meta);
     setArtifact(art);
+    setComposed(null);
+    setPreviewOriginalPdf(false);
     setSourceLang(art.sourceLang);
     setTargetLang(art.targetLang);
+    if (art.meta.format === "pdf" && isTauriRuntime() && !art.jobId.startsWith("demo-")) {
+      setReaderView("pdf");
+      setLayoutMode("translated_only");
+    } else {
+      setReaderView("spread");
+      setLayoutMode("top_bottom");
+    }
     setStarting(false);
+    setStartingHint(null);
     setError(null);
   }, [completedOpenRequest]);
 
@@ -148,8 +181,17 @@ export function MobileDocumentTab({
       if (art) {
         setSelectedMeta(art.meta);
         setArtifact(art);
+        setComposed(null);
+        setPreviewOriginalPdf(false);
         setSourceLang(art.sourceLang);
         setTargetLang(art.targetLang);
+        if (art.meta.format === "pdf" && isTauriRuntime() && !art.jobId.startsWith("demo-")) {
+          setReaderView("pdf");
+          setLayoutMode("translated_only");
+        } else {
+          setReaderView("spread");
+          setLayoutMode("top_bottom");
+        }
       } else {
         setSourceLang(entry.sourceLang);
         setTargetLang(entry.targetLang);
@@ -161,6 +203,34 @@ export function MobileDocumentTab({
     };
   }, [reopenRequest]);
 
+  // Compose native PDF preview whenever PDF artifact, layout mode, or bilingual order changes.
+  useEffect(() => {
+    if (!artifact || !canRenderNativePdf) {
+      setComposed(null);
+      return;
+    }
+    let cancelled = false;
+    setComposing(true);
+    setError(null);
+    void composePreview({
+      jobId: artifact.jobId,
+      layoutMode,
+      order,
+    })
+      .then((res) => {
+        if (!cancelled) setComposed(res);
+      })
+      .catch((err) => {
+        if (!cancelled) setError(err instanceof Error ? err.message : String(err));
+      })
+      .finally(() => {
+        if (!cancelled) setComposing(false);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [artifact, canRenderNativePdf, layoutMode, order]);
+
   const pageToc = useMemo(() => {
     if (!artifact) return [];
     const seen = new Map<number, string>();
@@ -169,10 +239,17 @@ export function MobileDocumentTab({
         seen.set(seg.pageIndex, seg.targetText || seg.sourceText);
       }
     }
-    return Array.from(seen.entries())
+    const entries = Array.from(seen.entries())
       .sort((a, b) => a[0] - b[0])
       .map(([pageIndex, title]) => ({ pageIndex, title }));
-  }, [artifact]);
+    if (entries.length === 0 && pdfPageCount > 0) {
+      return Array.from({ length: pdfPageCount }, (_, i) => ({
+        pageIndex: i,
+        title: `第 ${i + 1} 页`,
+      }));
+    }
+    return entries;
+  }, [artifact, pdfPageCount]);
 
   function handleSwapLang() {
     if (sourceLang === "auto") {
@@ -210,8 +287,27 @@ export function MobileDocumentTab({
   async function handleStart() {
     if (!displayMeta) return;
     setStarting(true);
+    setStartingHint(null);
     setError(null);
     try {
+      let preExtractedSegments: DocumentTranslateRequest["preExtractedSegments"];
+      if (
+        displayMeta.format === "pdf" &&
+        isTauriRuntime() &&
+        !displayMeta.filePath.startsWith("demo://")
+      ) {
+        setStartingHint("正在用 pdf.js 解析版面与坐标...");
+        try {
+          const { extractPdfLayoutSegments } = await import("@/lib/pdfLayoutExtractor");
+          const extracted = await extractPdfLayoutSegments(displayMeta.filePath);
+          if (extracted.length > 0) {
+            preExtractedSegments = extracted;
+          }
+        } catch {
+          // Gracefully fall back to Rust built-in PDF segment extractor
+        }
+      }
+      setStartingHint("正在启动翻译任务...");
       await onStartJob(
         {
           filePath: displayMeta.filePath,
@@ -220,6 +316,7 @@ export function MobileDocumentTab({
           provider: config.activeProvider,
           useBabeldocForPdf: false,
           translateImages: true,
+          preExtractedSegments,
         },
         displayMeta
       );
@@ -227,6 +324,7 @@ export function MobileDocumentTab({
       setError(err instanceof Error ? err.message : String(err));
     } finally {
       setStarting(false);
+      setStartingHint(null);
     }
   }
 
@@ -250,13 +348,68 @@ export function MobileDocumentTab({
     onClearFocusedJob();
     setSelectedMeta(null);
     setArtifact(null);
+    setComposed(null);
+    setPreviewOriginalPdf(false);
     setError(null);
   }
 
   const providerLabel = getProviderLabel(config.activeProvider, config.credentials.customLabel);
 
+  // ==================== FULL-SCREEN ORIGINAL PDF PREVIEW (BEFORE TRANSLATING) ====================
+  if (previewOriginalPdf && displayMeta && displayMeta.format === "pdf") {
+    return (
+      <div className="m3-enter flex h-full flex-col bg-[var(--m3-surface)]">
+        <header className="m3-safe-top shrink-0 border-b border-[var(--m3-outline-variant)]/45 bg-[var(--m3-surface)]">
+          <div className="flex h-14 items-center gap-2 px-2">
+            <button
+              type="button"
+              onClick={() => setPreviewOriginalPdf(false)}
+              aria-label="返回"
+              className="m3-press flex h-12 w-12 shrink-0 items-center justify-center rounded-full text-[var(--m3-on-surface)] active:bg-[var(--m3-surface-container-high)] cursor-pointer"
+            >
+              <ArrowLeft className="h-5 w-5" />
+            </button>
+            <div className="min-w-0 flex-1">
+              <div className="m3-editorial-title truncate text-[16px] font-semibold text-[var(--m3-on-surface)]">
+                {displayMeta.fileName}
+              </div>
+              <div className="text-[11px] text-[var(--m3-on-surface-variant)]">
+                原版 PDF 预览 · {displayMeta.pageCount} 页
+              </div>
+            </div>
+            <button
+              type="button"
+              disabled={starting}
+              onClick={() => {
+                setPreviewOriginalPdf(false);
+                void handleStart();
+              }}
+              className="m3-press mr-2 inline-flex h-9 items-center gap-1 rounded-full bg-[var(--m3-primary)] px-3.5 text-[12.5px] font-medium text-[var(--m3-on-primary)] cursor-pointer"
+            >
+              <Sparkles className="h-3.5 w-3.5" />
+              开始翻译
+            </button>
+          </div>
+        </header>
+        <div className="min-h-0 flex-1 overflow-hidden">
+          <Suspense
+            fallback={
+              <div className="flex h-full items-center justify-center gap-2 text-sm text-[var(--m3-on-surface-variant)]">
+                <Loader2 className="h-4 w-4 animate-spin text-[var(--m3-primary)]" />
+                正在加载 PDF 渲染引擎...
+              </div>
+            }
+          >
+            <PdfPreview previewPath={displayMeta.filePath} compact />
+          </Suspense>
+        </div>
+      </div>
+    );
+  }
+
   // ==================== FULL-SCREEN EDITORIAL M3 READER ====================
   if (artifact) {
+    const showingNativePdf = canRenderNativePdf && readerView === "pdf";
     return (
       <div className="m3-enter flex h-full flex-col bg-[var(--m3-surface)]">
         <header className="m3-safe-top shrink-0 border-b border-[var(--m3-outline-variant)]/45 bg-[var(--m3-surface)]">
@@ -270,34 +423,103 @@ export function MobileDocumentTab({
               <ArrowLeft className="h-5 w-5" />
             </button>
             <div className="min-w-0 flex-1">
-              <div className="m3-editorial-title truncate text-[17px] font-semibold text-[var(--m3-on-surface)]">
+              <div className="m3-editorial-title truncate text-[16.5px] font-semibold text-[var(--m3-on-surface)]">
                 {artifact.meta.fileName}
               </div>
-              <div className="text-[11.5px] text-[var(--m3-on-surface-variant)] tabular-nums">
+              <div className="text-[11px] text-[var(--m3-on-surface-variant)] tabular-nums">
                 {MOBILE_LAYOUTS.find((l) => l.id === layoutMode)?.label} · {artifact.totalSegments} 段
               </div>
             </div>
             <button
               type="button"
-              disabled={exporting}
+              disabled={exporting || composing}
               onClick={() => void handleExport()}
-              className="m3-press mr-2 inline-flex h-10 items-center gap-1.5 rounded-full bg-[var(--m3-primary)] px-4 text-[13px] font-medium text-[var(--m3-on-primary)] cursor-pointer"
+              className="m3-press mr-2 inline-flex h-9 items-center gap-1.5 rounded-full bg-[var(--m3-primary)] px-3.5 text-[12.5px] font-medium text-[var(--m3-on-primary)] disabled:opacity-50 cursor-pointer"
             >
-              {exporting ? <Loader2 className="h-4 w-4 animate-spin" /> : <Download className="h-4 w-4" />}
+              {exporting ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Download className="h-3.5 w-3.5" />}
               导出
             </button>
           </div>
+
+          {canRenderNativePdf && (
+            <div className="flex items-center gap-2 px-3 pb-2">
+              <div className="grid flex-1 grid-cols-2 rounded-full bg-[var(--m3-surface-container-low)] p-0.5 text-[12px] font-medium">
+                <button
+                  type="button"
+                  onClick={() => setReaderView("pdf")}
+                  className={cn(
+                    "h-8 rounded-full transition-colors cursor-pointer",
+                    readerView === "pdf"
+                      ? "bg-[var(--m3-secondary-container)] font-semibold text-[var(--m3-on-secondary-container)]"
+                      : "text-[var(--m3-on-surface-variant)]"
+                  )}
+                >
+                  原版 PDF 渲染
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setReaderView("spread")}
+                  className={cn(
+                    "h-8 rounded-full transition-colors cursor-pointer",
+                    readerView === "spread"
+                      ? "bg-[var(--m3-secondary-container)] font-semibold text-[var(--m3-on-secondary-container)]"
+                      : "text-[var(--m3-on-surface-variant)]"
+                  )}
+                >
+                  逐段双语精读
+                </button>
+              </div>
+            </div>
+          )}
         </header>
 
-        <div className="flex-1 overflow-y-auto px-4 pt-3 pb-6">
-          <BilingualSpreadView
-            artifact={artifact}
-            layoutMode={layoutMode}
-            order={order}
-            fontScale={fontScale}
-            onCopySegment={(msg) => onToast(msg)}
-          />
-        </div>
+        {showingNativePdf ? (
+          <div className="min-h-0 flex-1 overflow-hidden">
+            {composing && !composed ? (
+              <div className="flex h-full items-center justify-center gap-2 text-sm text-[var(--m3-on-surface-variant)]">
+                <Loader2 className="h-4 w-4 animate-spin text-[var(--m3-primary)]" />
+                正在合成原版 PDF 排版...
+              </div>
+            ) : composed ? (
+              <Suspense
+                fallback={
+                  <div className="flex h-full items-center justify-center gap-2 text-sm text-[var(--m3-on-surface-variant)]">
+                    <Loader2 className="h-4 w-4 animate-spin text-[var(--m3-primary)]" />
+                    正在加载 PDF 渲染引擎...
+                  </div>
+                }
+              >
+                <PdfPreview
+                  previewPath={composed.previewPath}
+                  compact
+                  jumpToPage={jumpToPage}
+                  onPageCountChange={setPdfPageCount}
+                />
+              </Suspense>
+            ) : (
+              <div className="flex h-full flex-col items-center justify-center gap-3 px-6 text-center text-sm text-[var(--m3-on-surface-variant)]">
+                <span>{error ?? "未能生成 PDF 预览"}</span>
+                <button
+                  type="button"
+                  onClick={() => setReaderView("spread")}
+                  className="rounded-full bg-[var(--m3-secondary-container)] px-4 py-2 text-xs font-medium text-[var(--m3-on-secondary-container)] cursor-pointer"
+                >
+                  切换为逐段双语精读
+                </button>
+              </div>
+            )}
+          </div>
+        ) : (
+          <div className="flex-1 overflow-y-auto px-4 pt-3 pb-6">
+            <BilingualSpreadView
+              artifact={artifact}
+              layoutMode={layoutMode}
+              order={order}
+              fontScale={fontScale}
+              onCopySegment={(msg) => onToast(msg)}
+            />
+          </div>
+        )}
 
         <div className="m3-safe-bottom shrink-0 border-t border-[var(--m3-outline-variant)]/45 bg-[var(--m3-surface-container)]">
           <div className="grid h-16 grid-cols-4 items-center px-2">
@@ -322,19 +544,30 @@ export function MobileDocumentTab({
               <ArrowUpDown className="h-5 w-5" />
               换顺序
             </button>
-            <button
-              type="button"
-              onClick={() => {
-                const next: ReaderFontScale =
-                  fontScale === "normal" ? "comfortable" : fontScale === "comfortable" ? "large" : "normal";
-                setFontScale(next);
-                onToast(`字号：${next === "normal" ? "标准" : next === "comfortable" ? "舒适" : "大字"}`);
-              }}
-              className="m3-press flex h-full flex-col items-center justify-center gap-1 text-[12px] font-medium text-[var(--m3-on-surface-variant)] cursor-pointer"
-            >
-              <BookOpen className="h-5 w-5" />
-              字号
-            </button>
+            {showingNativePdf ? (
+              <button
+                type="button"
+                onClick={() => setReaderView("spread")}
+                className="m3-press flex h-full flex-col items-center justify-center gap-1 text-[12px] font-medium text-[var(--m3-on-surface-variant)] cursor-pointer"
+              >
+                <BookOpen className="h-5 w-5" />
+                逐段精读
+              </button>
+            ) : (
+              <button
+                type="button"
+                onClick={() => {
+                  const next: ReaderFontScale =
+                    fontScale === "normal" ? "comfortable" : fontScale === "comfortable" ? "large" : "normal";
+                  setFontScale(next);
+                  onToast(`字号：${next === "normal" ? "标准" : next === "comfortable" ? "舒适" : "大字"}`);
+                }}
+                className="m3-press flex h-full flex-col items-center justify-center gap-1 text-[12px] font-medium text-[var(--m3-on-surface-variant)] cursor-pointer"
+              >
+                <BookOpen className="h-5 w-5" />
+                字号
+              </button>
+            )}
             <button
               type="button"
               onClick={() => setReaderSheet("toc")}
@@ -399,8 +632,12 @@ export function MobileDocumentTab({
                       type="button"
                       onClick={() => {
                         setReaderSheet(null);
-                        const el = document.getElementById(`folio-page-${p.pageIndex}`);
-                        el?.scrollIntoView({ behavior: "smooth", block: "start" });
+                        if (showingNativePdf) {
+                          setJumpToPage({ pageIndex: p.pageIndex, seq: Date.now() });
+                        } else {
+                          const el = document.getElementById(`folio-page-${p.pageIndex}`);
+                          el?.scrollIntoView({ behavior: "smooth", block: "start" });
+                        }
                       }}
                       className="m3-press flex min-h-[52px] w-full items-center gap-3 rounded-2xl bg-[var(--m3-surface-container-lowest)] px-4 py-2.5 text-left text-[14px] text-[var(--m3-on-surface)] cursor-pointer"
                     >
@@ -525,36 +762,51 @@ export function MobileDocumentTab({
             )}
           </div>
 
-          <div className="pt-4">
-            {progress ? (
-              <div className="grid grid-cols-2 gap-3">
-                <button
-                  type="button"
-                  onClick={handleBackToHome}
-                  className="m3-press h-12 rounded-full border border-[var(--m3-outline)] text-[14px] font-medium text-[var(--m3-primary)] cursor-pointer"
-                >
-                  后台继续
-                </button>
-                <button
-                  type="button"
-                  onClick={() => focusedJob && void onCancelJob(focusedJob.jobId)}
-                  className="m3-press h-12 rounded-full bg-[var(--m3-error-container)] text-[14px] font-medium text-[var(--m3-on-error-container)] cursor-pointer"
-                >
-                  取消任务
-                </button>
+              <div className="pt-4 space-y-2.5">
+                {progress ? (
+                  <div className="grid grid-cols-2 gap-3">
+                    <button
+                      type="button"
+                      onClick={handleBackToHome}
+                      className="m3-press h-12 rounded-full border border-[var(--m3-outline)] text-[14px] font-medium text-[var(--m3-primary)] cursor-pointer"
+                    >
+                      后台继续
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => focusedJob && void onCancelJob(focusedJob.jobId)}
+                      className="m3-press h-12 rounded-full bg-[var(--m3-error-container)] text-[14px] font-medium text-[var(--m3-on-error-container)] cursor-pointer"
+                    >
+                      取消任务
+                    </button>
+                  </div>
+                ) : (
+                  <>
+                    {displayMeta.format === "pdf" &&
+                      isTauriRuntime() &&
+                      !displayMeta.filePath.startsWith("demo://") && (
+                        <button
+                          type="button"
+                          disabled={starting}
+                          onClick={() => setPreviewOriginalPdf(true)}
+                          className="m3-press flex h-11 w-full items-center justify-center gap-2 rounded-full border border-[var(--m3-outline-variant)] bg-[var(--m3-surface-container-low)] text-[13.5px] font-medium text-[var(--m3-on-surface)] cursor-pointer"
+                        >
+                          <Eye className="h-4 w-4 text-[var(--m3-primary)]" />
+                          先预览原版 PDF
+                        </button>
+                      )}
+                    <button
+                      type="button"
+                      disabled={starting}
+                      onClick={() => void handleStart()}
+                      className="m3-press flex h-13 w-full items-center justify-center gap-2 rounded-full bg-[var(--m3-primary)] text-[15px] font-medium text-[var(--m3-on-primary)] cursor-pointer"
+                    >
+                      {starting ? <Loader2 className="h-5 w-5 animate-spin" /> : <Sparkles className="h-5 w-5" />}
+                      {startingHint ?? "开始翻译并阅读"}
+                    </button>
+                  </>
+                )}
               </div>
-            ) : (
-              <button
-                type="button"
-                disabled={starting}
-                onClick={() => void handleStart()}
-                className="m3-press flex h-13 w-full items-center justify-center gap-2 rounded-full bg-[var(--m3-primary)] text-[15px] font-medium text-[var(--m3-on-primary)] cursor-pointer"
-              >
-                {starting ? <Loader2 className="h-5 w-5 animate-spin" /> : <Sparkles className="h-5 w-5" />}
-                开始翻译并阅读
-              </button>
-            )}
-          </div>
         </div>
 
         <MobileLanguageSheet

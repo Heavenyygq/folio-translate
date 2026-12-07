@@ -150,6 +150,7 @@ pub(super) fn new_segment(
         source_text,
         target_text: String::new(),
         cached: false,
+        bbox: None,
     }
 }
 

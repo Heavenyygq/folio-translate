@@ -319,6 +319,8 @@ pub struct DocumentTranslateRequest {
     pub use_babeldoc_for_pdf: Option<bool>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub translate_images: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pre_extracted_segments: Option<Vec<BilingualSegment>>,
 }
 
 #[cfg(test)]
@@ -383,6 +385,9 @@ pub struct BilingualSegment {
     pub source_text: String,
     pub target_text: String,
     pub cached: bool,
+    /// Optional normalized visual bounding box `[x, y, width, height]` in 0..1 page coordinates (top-left origin).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub bbox: Option<[f32; 4]>,
 }
 
 #[derive(Clone, Deserialize, Serialize)]

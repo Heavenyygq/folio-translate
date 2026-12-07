@@ -19,12 +19,61 @@ pub fn extract_pdf_segments(path: &Path) -> Result<Vec<BilingualSegment>> {
     let mut segments = Vec::new();
     for (index, &number) in document.get_pages().keys().enumerate() {
         let text = document.extract_text(&[number])?;
-        let text = text.trim();
-        if !text.is_empty() {
-            segments.push(super::new_segment(index, 0, BlockType::Paragraph, text.to_owned()));
+        let chunks = split_pdf_page_text(&text);
+        for (block_index, (block_type, chunk)) in chunks.into_iter().enumerate() {
+            segments.push(super::new_segment(index, block_index, block_type, chunk));
         }
     }
     Ok(segments)
+}
+
+fn split_pdf_page_text(raw: &str) -> Vec<(BlockType, String)> {
+    const MAX_CHUNK_CHARS: usize = 720;
+    let normalized = raw.replace("\r\n", "\n").replace('\r', "\n");
+    let mut out = Vec::new();
+    let mut current = String::new();
+
+    let flush = |buf: &mut String, out: &mut Vec<(BlockType, String)>| {
+        let trimmed = buf.trim();
+        if trimmed.is_empty() {
+            buf.clear();
+            return;
+        }
+        let is_heading = trimmed.len() <= 80
+            && !trimmed.contains('\n')
+            && !trimmed.ends_with('.')
+            && !trimmed.ends_with('。')
+            && (trimmed.chars().next().is_some_and(|c| c.is_ascii_digit())
+                || trimmed.chars().filter(|c| c.is_alphabetic()).count() >= 3
+                    && trimmed
+                        .chars()
+                        .filter(|c| c.is_alphabetic())
+                        .all(|c| !c.is_lowercase()));
+        let block_type = if is_heading {
+            BlockType::Heading
+        } else {
+            BlockType::Paragraph
+        };
+        out.push((block_type, trimmed.to_owned()));
+        buf.clear();
+    };
+
+    for line in normalized.lines() {
+        let trimmed = line.trim();
+        if trimmed.is_empty() {
+            flush(&mut current, &mut out);
+            continue;
+        }
+        if !current.is_empty() && current.chars().count() + trimmed.chars().count() + 1 > MAX_CHUNK_CHARS {
+            flush(&mut current, &mut out);
+        }
+        if !current.is_empty() {
+            current.push(' ');
+        }
+        current.push_str(trimmed);
+    }
+    flush(&mut current, &mut out);
+    out
 }
 
 pub fn compose_pdf(
@@ -100,6 +149,20 @@ fn set_page_tree(document: &mut Document, root: ObjectId, pages: Vec<ObjectId>) 
     document.trailer.set("Root", catalog);
 }
 
+fn valid_bbox(bbox: Option<[f32; 4]>) -> Option<[f32; 4]> {
+    let [nx, ny, nw, nh] = bbox?;
+    if [nx, ny, nw, nh].into_iter().all(f32::is_finite)
+        && nw > 0.01
+        && nh > 0.004
+        && nx < 0.99
+        && ny < 0.99
+    {
+        Some([nx, ny, nw, nh])
+    } else {
+        None
+    }
+}
+
 fn build_translated_pdf_from_segments(
     artifact: &BilingualDocumentArtifact,
     original: Option<&Document>,
@@ -107,20 +170,30 @@ fn build_translated_pdf_from_segments(
     let original_pages: Vec<_> = original
         .map(|pdf| pdf.get_pages().into_values().collect())
         .unwrap_or_default();
-    let mut segments_by_page: BTreeMap<usize, Vec<&str>> = BTreeMap::new();
+    let mut segments_by_page: BTreeMap<usize, Vec<&BilingualSegment>> = BTreeMap::new();
     let mut page_count = if original.is_some() { original_pages.len() } else { artifact.meta.page_count };
+    let mut has_any_bbox = false;
     for segment in &artifact.segments {
         let end = segment.page_index.checked_add(1)
             .ok_or_else(|| AppError::Document("Invalid translation page index".into()))?;
         page_count = page_count.max(end);
-        segments_by_page.entry(segment.page_index).or_default().push(&segment.target_text);
+        if valid_bbox(segment.bbox).is_some() {
+            has_any_bbox = true;
+        }
+        segments_by_page.entry(segment.page_index).or_default().push(segment);
     }
 
     let mut document = Document::with_version("1.7");
+    let imported_orig_pages = match original {
+        Some(orig_doc) if has_any_bbox => Some(import_pages(&mut document, orig_doc.clone())?),
+        _ => None,
+    };
+
     let parent = document.new_object_id();
+    let font_dict_id = document.new_object_id();
     let mut pages = Vec::new();
     let mut glyphs: [BTreeSet<char>; 4] = Default::default();
-    let mut page_text = Vec::new();
+    let mut page_entries: Vec<(f32, f32, Stream, Option<ObjectId>)> = Vec::new();
     let han_font = match artifact.target_lang.to_ascii_lowercase().as_str() {
         lang if lang == "ja" || lang.starts_with("ja-") => 1,
         lang if lang == "ko" || lang.starts_with("ko-") => 2,
@@ -129,23 +202,56 @@ fn build_translated_pdf_from_segments(
     };
 
     for index in 0..page_count {
+        let segs = segments_by_page.remove(&index).unwrap_or_default();
+        let page_has_bbox = segs.iter().any(|s| valid_bbox(s.bbox).is_some());
+        if page_has_bbox {
+            if let Some(orig_id) = imported_orig_pages.as_ref().and_then(|v| v.get(index).copied()) {
+                if let Ok(orig_form) = page_form(&mut document, orig_id) {
+                    let stream = overlay_translation_page(
+                        &orig_form,
+                        &segs,
+                        han_font,
+                        &mut glyphs,
+                    )?;
+                    page_entries.push((orig_form.width, orig_form.height, stream, Some(orig_form.id)));
+                    continue;
+                }
+            }
+        }
+
         let (width, height) = match (original, original_pages.get(index)) {
             (Some(pdf), Some(&page)) => media_size(pdf, page)?,
             _ => (595.0, 842.0),
         };
-        let text = segments_by_page.remove(&index).unwrap_or_default().join("\n\n");
+        let text = segs
+            .iter()
+            .map(|s| s.target_text.as_str())
+            .collect::<Vec<_>>()
+            .join("\n\n");
         let header = format!("Translation  |  {} / {page_count}", index + 1);
         let stream = translation_page(&text, &header, width, height, han_font, &mut glyphs)?;
-        page_text.push((width, height, stream));
+        page_entries.push((width, height, stream, None));
     }
 
     let mut fonts = Dictionary::new();
     for (index, chars) in glyphs.iter().enumerate().filter(|(_, chars)| !chars.is_empty()) {
         fonts.set(TRANSLATION_FONTS[index].0, translation_font(&mut document, index, chars));
     }
-    let resources = document.add_object(dictionary! { "Font" => fonts });
-    for (width, height, stream) in page_text {
+    document.objects.insert(font_dict_id, Object::Dictionary(fonts));
+
+    let shared_text_resources = document.add_object(dictionary! { "Font" => font_dict_id });
+    for (width, height, stream, orig_form_id) in page_entries {
         let contents = document.add_object(stream);
+        let resources = if let Some(form_id) = orig_form_id {
+            let mut xobjects = Dictionary::new();
+            xobjects.set("PageOrig", form_id);
+            document.add_object(dictionary! {
+                "Font" => font_dict_id,
+                "XObject" => xobjects,
+            })
+        } else {
+            shared_text_resources
+        };
         pages.push(document.add_object(dictionary! {
             "Type" => "Page",
             "Parent" => parent,
@@ -155,7 +261,120 @@ fn build_translated_pdf_from_segments(
         }));
     }
     set_page_tree(&mut document, parent, pages);
+    if imported_orig_pages.is_some() {
+        document.prune_objects();
+    }
     Ok(document)
+}
+
+fn overlay_translation_page(
+    orig_form: &PageForm,
+    segments: &[&BilingualSegment],
+    han_font: usize,
+    glyphs: &mut [BTreeSet<char>; 4],
+) -> Result<Stream> {
+    let width = orig_form.width;
+    let height = orig_form.height;
+    let mut operations = vec![
+        Operation::new("q", vec![]),
+        Operation::new("cm", orig_form.matrix.into_iter().map(Object::Real).collect()),
+        Operation::new("Do", vec![Object::Name(b"PageOrig".to_vec())]),
+        Operation::new("Q", vec![]),
+    ];
+
+    for seg in segments {
+        let Some([nx, ny, nw, nh]) = valid_bbox(seg.bbox) else {
+            continue;
+        };
+        let raw_text = if seg.target_text.trim().is_empty() {
+            seg.source_text.as_str()
+        } else {
+            seg.target_text.as_str()
+        };
+        let text: String = raw_text
+            .chars()
+            .filter_map(|c| match c {
+                '\t' => Some(' '),
+                '\n' => Some(c),
+                c if c.is_control() => None,
+                c => Some(c),
+            })
+            .collect();
+        if text.trim().is_empty() {
+            continue;
+        }
+
+        let x = (nx.clamp(0.0, 0.98) * width).max(2.0);
+        let box_w = (nw.clamp(0.02, 1.0 - nx.clamp(0.0, 0.98)) * width)
+            .min((width - x - 2.0).max(16.0))
+            .max(16.0);
+        let top_y = ((1.0 - ny.clamp(0.0, 0.98)) * height).min(height - 2.0);
+        let raw_h = (nh.clamp(0.008, 1.0 - ny.clamp(0.0, 0.98)) * height).max(10.0);
+        let bottom_y = (top_y - raw_h).max(2.0);
+        let box_h = (top_y - bottom_y).max(10.0);
+
+        // Paint a clean paper-white opaque mask over the original text region while preserving surrounding graphics.
+        let pad = 1.5_f32;
+        let mask_x = (x - pad).max(0.0);
+        let mask_y = (bottom_y - pad).max(0.0);
+        let mask_w = (box_w + pad * 2.0).min(width - mask_x);
+        let mask_h = (box_h + pad * 2.0).min(height - mask_y);
+        operations.extend([
+            Operation::new("q", vec![]),
+            Operation::new("rg", vec![0.992.into(), 0.992.into(), 0.988.into()]),
+            Operation::new(
+                "re",
+                vec![mask_x.into(), mask_y.into(), mask_w.into(), mask_h.into()],
+            ),
+            Operation::new("f", vec![]),
+            Operation::new("Q", vec![]),
+        ]);
+
+        let inner_w = (box_w - 2.0).max(12.0);
+        let inner_h = (box_h - 1.0).max(8.0);
+        let mut size = match seg.block_type {
+            BlockType::Heading => 13.5_f32.min(inner_h * 0.78).max(6.5),
+            _ => 10.5_f32.min(inner_h * 0.78).max(5.5),
+        };
+        let line_height_ratio = 1.24_f32;
+        let lines = loop {
+            let lines = wrap_translation(&text, (inner_w / size).max(1.0));
+            if lines.len() as f32 * size * line_height_ratio <= inner_h + 1.5 || size <= 4.6 {
+                break lines;
+            }
+            size *= 0.90;
+        };
+
+        operations.extend([
+            Operation::new("q", vec![]),
+            Operation::new(
+                "re",
+                vec![mask_x.into(), mask_y.into(), mask_w.into(), mask_h.into()],
+            ),
+            Operation::new("W", vec![]),
+            Operation::new("n", vec![]),
+            Operation::new("BT", vec![]),
+            Operation::new("rg", vec![0.08.into(), 0.08.into(), 0.10.into()]),
+        ]);
+        for (line_idx, line) in lines.iter().enumerate() {
+            let baseline_y = top_y - size * (0.92 + line_idx as f32 * line_height_ratio);
+            if baseline_y < bottom_y - size * 0.3 {
+                break;
+            }
+            draw_translation_line(
+                &mut operations,
+                line,
+                size,
+                x + 1.0,
+                baseline_y,
+                han_font,
+                glyphs,
+            );
+        }
+        operations.extend([Operation::new("ET", vec![]), Operation::new("Q", vec![])]);
+    }
+
+    Ok(Stream::new(Dictionary::new(), Content { operations }.encode()?))
 }
 
 fn media_size(document: &Document, id: ObjectId) -> Result<(f32, f32)> {
@@ -614,5 +833,62 @@ mod tests {
         for id in pdf.get_pages().into_values() {
             assert_eq!(page_box(&pdf, pdf.get_dictionary(id).unwrap(), b"MediaBox").unwrap(), [0.0, 0.0, 595.0, 842.0]);
         }
+    }
+
+    #[test]
+    fn composes_overlay_pdf_preserving_original_page_when_bboxes_present() {
+        let dir = tempfile::tempdir().unwrap();
+        let source_path = dir.path().join("paper.pdf");
+        let mut source = Document::with_version("1.7");
+        let parent = source.new_object_id();
+        let contents = source.add_object(Stream::new(Dictionary::new(), b"% original vector graphic".to_vec()));
+        let page = source.add_object(dictionary! {
+            "Type" => "Page",
+            "Parent" => parent,
+            "MediaBox" => rectangle([0.0, 0.0, 595.0, 842.0]),
+            "Contents" => contents,
+        });
+        source.objects.insert(parent, dictionary! {
+            "Type" => "Pages",
+            "Count" => 1,
+            "Kids" => vec![Object::Reference(page)],
+        }.into());
+        let catalog = source.add_object(dictionary! { "Type" => "Catalog", "Pages" => parent });
+        source.trailer.set("Root", catalog);
+        source.save(&source_path).unwrap();
+
+        let mut seg = documents::new_segment(0, 0, BlockType::Paragraph, "Abstract text".into());
+        seg.target_text = "摘要译文内容".into();
+        seg.bbox = Some([0.1, 0.12, 0.8, 0.08]);
+
+        let artifact = BilingualDocumentArtifact {
+            job_id: "test-pdf-overlay".into(),
+            created_at: chrono::Utc::now(),
+            meta: documents::inspect_document(&source_path).unwrap(),
+            source_lang: "en".into(),
+            target_lang: "zh".into(),
+            provider: ProviderKind::FreeBuiltin,
+            model: "test".into(),
+            engine: "pdf_overlay".into(),
+            original_path: source_path.to_string_lossy().into_owned(),
+            translated_mono_path: None,
+            segments: vec![seg],
+            cache_hits: 0,
+            total_segments: 1,
+        };
+
+        let result = documents::compose_document(&artifact, LayoutMode::TranslatedOnly, BilingualOrder::SourceFirst, dir.path()).unwrap();
+        let pdf = Document::load(&result.preview_path).unwrap();
+        let pages: Vec<_> = pdf.get_pages().into_values().collect();
+        assert_eq!(pages.len(), 1);
+        let page_dict = pdf.get_dictionary(pages[0]).unwrap();
+        let res = resolve(&pdf, page_dict.get(b"Resources").unwrap()).unwrap().as_dict().unwrap();
+        let xobjs = resolve(&pdf, res.get(b"XObject").unwrap()).unwrap().as_dict().unwrap();
+        let orig_form = resolve(&pdf, xobjs.get(b"PageOrig").unwrap()).unwrap().as_stream().unwrap();
+        assert_eq!(orig_form.content, b"% original vector graphic");
+        let page_stream = pdf.get_page_content(pages[0]).unwrap();
+        let stream_text = String::from_utf8_lossy(&page_stream);
+        assert!(stream_text.contains("/PageOrig Do"));
+        assert!(stream_text.contains("BT"));
     }
 }

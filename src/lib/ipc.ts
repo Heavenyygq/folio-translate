@@ -392,17 +392,17 @@ export async function detectDeviceProfile(targetDir?: string): Promise<DevicePro
       targetDir: mobile ? "/data/user/0/app.foliotranslate/files/local-llm" : "F:\\FolioModels",
       diskFreeBytes: 64 * 1024 ** 3,
       diskTotalBytes: 256 * 1024 ** 3,
-      bestPreset: mobile ? "qwen3.5-4b" : "qwen4-9b",
+      bestPreset: mobile ? "qwen3.5-0.8b" : "qwen4-9b",
       recommendationReason: mobile
-        ? "检测到 12 GB 内存、剩余空间 64.0 GB，优先推荐 Qwen3.5 4B（离线流畅且兼顾翻译质量）。"
+        ? "检测到 8 GB 内存、剩余空间 64.0 GB，优先推荐 Qwen3.5 0.8B（508MB 轻量流畅省电）。"
         : "检测到 16 GB 内存、剩余空间 64.0 GB，优先推荐 Qwen4 9B 轻量版（离线流畅且兼顾翻译质量）。",
       diskSufficient: true,
       candidates: mobile
         ? [
-            { id: "qwen4-9b", label: "Qwen4 9B 轻量版", sizeBytes: 3_270_983_104, cached: false, recommended: false, fitsRam: false, fitsDisk: true, note: "社区剪枝 40 层 MoE" },
-            { id: "qwen3.5-4b", label: "Qwen3.5 4B", sizeBytes: 2_740_937_888, cached: false, recommended: true, fitsRam: true, fitsDisk: true, note: "中文稳健主力" },
-            { id: "qwen3.5-2b", label: "Qwen3.5 2B", sizeBytes: 1_280_835_840, cached: false, recommended: false, fitsRam: true, fitsDisk: true, note: "最新轻快主力" },
-            { id: "qwen3-0.6b", label: "Qwen3 0.6B", sizeBytes: 396_705_472, cached: false, recommended: false, fitsRam: true, fitsDisk: true, note: "极速小巧" },
+            { id: "qwen3.5-2b", label: "Qwen3.5 2B", sizeBytes: 1_280_835_840, cached: false, recommended: false, fitsRam: true, fitsDisk: true, note: "1.2GB 手机高配上限" },
+            { id: "qwen3-1.7b", label: "Qwen3 1.7B", sizeBytes: 1_107_409_472, cached: false, recommended: false, fitsRam: true, fitsDisk: true, note: "1.0GB 经典双语均衡" },
+            { id: "qwen3.5-0.8b", label: "Qwen3.5 0.8B", sizeBytes: 532_517_120, cached: false, recommended: true, fitsRam: true, fitsDisk: true, note: "508MB 新代超轻主力" },
+            { id: "qwen3-0.6b", label: "Qwen3 0.6B", sizeBytes: 396_705_472, cached: false, recommended: false, fitsRam: true, fitsDisk: true, note: "378MB 极致省内存" },
           ]
         : [
             { id: "qwen4-35b-lite", label: "Qwen4 35B-A3B Lite", sizeBytes: 15_975_453_888, cached: false, recommended: false, fitsRam: false, fitsDisk: true, note: "高配精翻" },
@@ -779,6 +779,17 @@ export async function exportComposedDocument(
 export async function readBinaryFile(path: string): Promise<Uint8Array> {
   if (!isTauriRuntime()) {
     throw new Error("Binary file reading requires the Tauri runtime");
+  }
+  try {
+    const raw = await invoke<ArrayBuffer | number[]>("read_local_file_bytes", { path });
+    if (raw instanceof ArrayBuffer) {
+      return new Uint8Array(raw);
+    }
+    if (Array.isArray(raw)) {
+      return new Uint8Array(raw);
+    }
+  } catch {
+    // Fallback to tauri-plugin-fs when direct scoped path is provided
   }
   return readFile(path);
 }

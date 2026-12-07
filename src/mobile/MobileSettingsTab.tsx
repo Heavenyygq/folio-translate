@@ -73,37 +73,31 @@ const MOBILE_LOCAL_MODELS: {
   desc: string;
 }[] = [
   {
-    id: "qwen4-9b",
-    label: "Qwen4 9B 轻量版",
-    tag: "Qwen4",
-    size: "3.05 GB",
-    desc: "社区剪枝 MoE · 12G+ 旗舰机直跑",
-  },
-  {
-    id: "qwen3.5-4b",
-    label: "Qwen3.5 4B",
-    tag: "高质",
-    size: "2.55 GB",
-    desc: "学术长句精翻 · 12G 手机推荐",
-  },
-  {
-    id: "qwen3.5-2b",
-    label: "Qwen3.5 2B",
+    id: "qwen3.5-0.8b",
+    label: "Qwen3.5 0.8B",
     tag: "推荐",
-    size: "1.22 GB",
-    desc: "最新轻快主力 · 8G 手机流畅",
+    size: "508 MB",
+    desc: "新代超轻主力 · 6G+ 手机流畅省电不发烫",
+  },
+  {
+    id: "qwen3-0.6b",
+    label: "Qwen3 0.6B",
+    tag: "极速",
+    size: "378 MB",
+    desc: "极致省内存 · 4G–6G 手机秒开",
   },
   {
     id: "qwen3-1.7b",
     label: "Qwen3 1.7B",
     size: "1.03 GB",
-    desc: "经典双语 · 8G 手机均衡",
+    desc: "经典双语均衡 · 8G+ 手机流畅",
   },
   {
-    id: "qwen3-0.6b",
-    label: "Qwen3 0.6B",
-    size: "378 MB",
-    desc: "极速小巧 · 6G 低内存秒开",
+    id: "qwen3.5-2b",
+    label: "Qwen3.5 2B",
+    tag: "高配",
+    size: "1.19 GB",
+    desc: "手机高配上限 · 12G+ 旗舰机长句更稳",
   },
 ];
 
@@ -160,7 +154,7 @@ export function MobileSettingsTab({
 
   // Built-in On-Device Local LLM state (ARM64 native llama.cpp + candle fallback)
   const [localStatus, setLocalStatus] = useState<LocalLlmStatus | null>(null);
-  const [selectedLocalPreset, setSelectedLocalPreset] = useState<LocalLlmPresetId>("qwen3.5-2b");
+  const [selectedLocalPreset, setSelectedLocalPreset] = useState<LocalLlmPresetId>("qwen3.5-0.8b");
   const [localProgress, setLocalProgress] = useState<LocalLlmProgressEvent | null>(null);
   const [localBusy, setLocalBusy] = useState(false);
   const [localError, setLocalError] = useState<string | null>(null);
@@ -519,16 +513,16 @@ export function MobileSettingsTab({
                 <div className="flex items-center gap-2">
                   <Cpu className="h-4.5 w-4.5 shrink-0 text-[var(--m3-primary)]" />
                   <div>
-                    <div className="text-[0.875rem] font-medium text-[var(--m3-on-surface)]">
-                      手机本地模型部署
-                    </div>
-                    <div className="text-[0.72rem] text-[var(--m3-on-surface-variant)]">
-                      {localStatus?.running
-                        ? `运行中 · ${localStatus.activeModelId ?? selectedLocalPreset}`
-                        : localStatus?.nativeEngine !== false
-                          ? "内置 ARM64 llama.cpp · 免 Root 断网直跑"
-                          : "内置端侧引擎 · 下载后断网可用"}
-                    </div>
+                      <div className="text-[0.875rem] font-medium text-[var(--m3-on-surface)]">
+                        手机轻量离线模型
+                      </div>
+                      <div className="text-[0.72rem] text-[var(--m3-on-surface-variant)]">
+                        {localStatus?.running
+                          ? `运行中 · ${localStatus.activeModelId ?? selectedLocalPreset}`
+                          : localStatus?.nativeEngine !== false
+                            ? "内置 ARM64 llama.cpp · 精简 0.6B–2B 省内存直跑"
+                            : "内置端侧引擎 · 轻量小模型断网可用"}
+                      </div>
                   </div>
                 </div>
                 {localStatus?.running ? (
@@ -743,7 +737,7 @@ export function MobileSettingsTab({
                         credentials: { ...draft.credentials, localModel: e.target.value },
                       })
                     }
-                    placeholder="模型名，如 qwen4-9b / qwen3.5:4b"
+                    placeholder="模型名，如 qwen3.5:2b / qwen4-9b"
                     className="h-10 w-full rounded-xl border border-[var(--m3-outline-variant)] bg-[var(--m3-surface-container-low)] px-3 text-[0.84rem] text-[var(--m3-on-surface)] focus:border-[var(--m3-primary)] focus:outline-none"
                   />
                 </div>

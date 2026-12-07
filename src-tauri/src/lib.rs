@@ -64,6 +64,7 @@ pub fn run() {
             commands::get_document_artifact,
             commands::compose_preview,
             commands::export_composed_document,
+            commands::read_local_file_bytes,
             commands::get_cache_stats,
             commands::clear_translation_cache,
             local_llm::get_local_llm_status,

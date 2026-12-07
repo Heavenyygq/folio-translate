@@ -132,6 +132,7 @@ export interface DocumentTranslateRequest {
   provider?: ProviderKind;
   useBabeldocForPdf?: boolean;
   translateImages?: boolean;
+  preExtractedSegments?: BilingualSegment[];
 }
 
 export interface DocumentJobStarted {
@@ -157,6 +158,7 @@ export interface BilingualSegment {
   sourceText: string;
   targetText: string;
   cached: boolean;
+  bbox?: [number, number, number, number];
 }
 
 export interface BilingualDocumentArtifact {
@@ -214,6 +216,7 @@ export interface CacheStats {
 export type LocalLlmPresetId =
   | "qwen4-9b"
   | "qwen4-35b-lite"
+  | "qwen3.5-0.8b"
   | "qwen3.5-2b"
   | "qwen3.5-4b"
   | "qwen3.5-9b"

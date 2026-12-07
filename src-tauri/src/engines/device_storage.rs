@@ -413,10 +413,9 @@ pub fn recommend_models(
         ]
     } else if native_engine {
         vec![
-            LocalLlmPresetId::Qwen4_9b,
-            LocalLlmPresetId::Qwen4b,
             LocalLlmPresetId::Qwen2b,
             LocalLlmPresetId::Qwen3_17b,
+            LocalLlmPresetId::Qwen08b,
             LocalLlmPresetId::Qwen3_06b,
         ]
     } else {
@@ -432,14 +431,14 @@ pub fn recommend_models(
                 LocalLlmPresetId::Qwen4b => 8.0,
                 LocalLlmPresetId::Qwen2b => 4.0,
                 LocalLlmPresetId::Qwen3_17b => 4.0,
+                LocalLlmPresetId::Qwen08b => 2.5,
                 LocalLlmPresetId::Qwen3_06b => 2.0,
             }
         } else {
             match preset {
-                LocalLlmPresetId::Qwen4_9b => 15.0,
-                LocalLlmPresetId::Qwen4b => 11.0,
-                LocalLlmPresetId::Qwen2b => 7.0,
-                LocalLlmPresetId::Qwen3_17b => 5.5,
+                LocalLlmPresetId::Qwen2b => 11.0,
+                LocalLlmPresetId::Qwen3_17b => 7.0,
+                LocalLlmPresetId::Qwen08b => 5.0,
                 LocalLlmPresetId::Qwen3_06b => 3.0,
                 _ => 24.0,
             }
@@ -458,18 +457,16 @@ pub fn recommend_models(
             LocalLlmPresetId::Qwen2b
         }
     } else if native_engine {
-        if ram_gb >= 15.0 {
-            LocalLlmPresetId::Qwen4_9b
-        } else if ram_gb >= 11.0 {
-            LocalLlmPresetId::Qwen4b
-        } else if ram_gb >= 7.0 {
+        if ram_gb >= 11.0 {
             LocalLlmPresetId::Qwen2b
-        } else if ram_gb >= 5.5 {
+        } else if ram_gb >= 7.0 {
             LocalLlmPresetId::Qwen3_17b
+        } else if ram_gb >= 5.0 {
+            LocalLlmPresetId::Qwen08b
         } else {
             LocalLlmPresetId::Qwen3_06b
         }
-    } else if ram_gb >= 5.5 {
+    } else if ram_gb >= 7.0 {
         LocalLlmPresetId::Qwen3_17b
     } else {
         LocalLlmPresetId::Qwen3_06b
@@ -859,15 +856,21 @@ mod tests {
         assert!(ok2);
         assert!(reason2.contains("降档"));
 
-        // 16GB RAM ARM64 phone with 20GB free -> Qwen4-9B
-        let (best3, _, ok3, _) = recommend_models(true, true, 16 * GB, 20 * GB, &[]);
-        assert!(best3 == LocalLlmPresetId::Qwen4_9b);
+        // 16GB RAM ARM64 phone with 20GB free -> capped at lightweight Qwen3.5-2B (never 3GB+ models)
+        let (best3, _, ok3, cands3) = recommend_models(true, true, 16 * GB, 20 * GB, &[]);
+        assert!(best3 == LocalLlmPresetId::Qwen2b);
         assert!(ok3);
+        assert!(cands3.iter().all(|c| c.id.is_mobile_supported()));
 
-        // 8GB RAM ARM64 phone with 20GB free -> Qwen3.5-2B
+        // 8GB RAM ARM64 phone with 20GB free -> Qwen3-1.7B
         let (best4, _, ok4, _) = recommend_models(true, true, 8 * GB, 20 * GB, &[]);
-        assert!(best4 == LocalLlmPresetId::Qwen2b);
+        assert!(best4 == LocalLlmPresetId::Qwen3_17b);
         assert!(ok4);
+
+        // 6GB RAM ARM64 phone with 20GB free -> Qwen3.5-0.8B (508MB)
+        let (best4b, _, ok4b, _) = recommend_models(true, true, 6 * GB, 20 * GB, &[]);
+        assert!(best4b == LocalLlmPresetId::Qwen08b);
+        assert!(ok4b);
 
         // 8GB RAM phone without native engine -> Qwen3-1.7B
         let (best5, _, ok5, _) = recommend_models(true, false, 8 * GB, 20 * GB, &[]);

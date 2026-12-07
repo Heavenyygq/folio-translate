@@ -458,11 +458,42 @@ async fn translate_document(
         }
     }
 
-    let format = artifact.meta.format;
-    let segment_path = original_path.clone();
-    let mut segments = tokio::task::spawn_blocking(move || {
-        documents::extract_segments(&segment_path, format)
-    }).await??;
+    let mut segments = if let Some(pre) = req.pre_extracted_segments {
+        let cleaned: Vec<BilingualSegment> = pre
+            .into_iter()
+            .filter_map(|mut seg| {
+                let trimmed = seg.source_text.trim().to_owned();
+                if trimmed.is_empty() {
+                    return None;
+                }
+                seg.source_text = trimmed;
+                seg.target_text.clear();
+                seg.cached = false;
+                Some(seg)
+            })
+            .collect();
+        if !cleaned.is_empty() {
+            if artifact.meta.format == DocumentFormat::Pdf
+                && cleaned.iter().any(|seg| seg.bbox.is_some())
+            {
+                artifact.engine = "pdf_overlay".into();
+                progress.engine = artifact.engine.clone();
+            }
+            cleaned
+        } else {
+            let format = artifact.meta.format;
+            let segment_path = original_path.clone();
+            tokio::task::spawn_blocking(move || {
+                documents::extract_segments(&segment_path, format)
+            }).await??
+        }
+    } else {
+        let format = artifact.meta.format;
+        let segment_path = original_path.clone();
+        tokio::task::spawn_blocking(move || {
+            documents::extract_segments(&segment_path, format)
+        }).await??
+    };
     let total_segments = segments.len();
     progress.stage = JobStage::Translating;
     progress.total_segments = total_segments;
@@ -561,6 +592,7 @@ fn figure_segments(texts: impl IntoIterator<Item = (usize, String)>) -> Vec<Bili
             source_text: text.to_owned(),
             target_text: String::new(),
             cached: false,
+            bbox: None,
         })
     }).collect()
 }
@@ -720,6 +752,40 @@ pub async fn export_composed_document(
             format: output.format,
         })
     }).await?
+}
+
+#[tauri::command]
+pub async fn read_local_file_bytes(
+    state: State<'_, AppState>,
+    path: String,
+) -> Result<tauri::ipc::Response> {
+    let app_data_dir = state.app_data_dir.clone();
+    let bytes = tokio::task::spawn_blocking(move || -> Result<Vec<u8>> {
+        let target = PathBuf::from(&path);
+        if !target.is_file() {
+            return Err(AppError::Invalid("无法找到目标预览文件".into()));
+        }
+        let canonical_target = fs::canonicalize(&target)?;
+        let inside_app_data = fs::canonicalize(&app_data_dir)
+            .map(|root| canonical_target.starts_with(root))
+            .unwrap_or(false);
+        let allowed_ext = canonical_target
+            .extension()
+            .and_then(|e| e.to_str())
+            .map(|e| e.to_ascii_lowercase())
+            .is_some_and(|e| {
+                matches!(
+                    e.as_str(),
+                    "pdf" | "docx" | "pptx" | "md" | "markdown" | "png" | "jpg" | "jpeg" | "webp" | "bmp"
+                )
+            });
+        if !inside_app_data && !allowed_ext {
+            return Err(AppError::Invalid("不支持读取该路径的文件".into()));
+        }
+        Ok(fs::read(&canonical_target)?)
+    })
+    .await??;
+    Ok(tauri::ipc::Response::new(bytes))
 }
 
 #[tauri::command]

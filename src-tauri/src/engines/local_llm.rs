@@ -81,6 +81,8 @@ pub enum LocalLlmPresetId {
     Qwen4_9b,
     #[serde(rename = "qwen4-35b-lite")]
     Qwen4_35bLite,
+    #[serde(rename = "qwen3.5-0.8b")]
+    Qwen08b,
     #[serde(rename = "qwen3.5-2b")]
     Qwen2b,
     #[serde(rename = "qwen3.5-4b")]
@@ -93,12 +95,13 @@ pub enum LocalLlmPresetId {
     Qwen3_17b,
 }
 
-pub(crate) const PRESETS: [LocalLlmPresetId; 7] = [
+pub(crate) const PRESETS: [LocalLlmPresetId; 8] = [
     LocalLlmPresetId::Qwen4_9b,
     LocalLlmPresetId::Qwen4_35bLite,
     LocalLlmPresetId::Qwen9b,
     LocalLlmPresetId::Qwen4b,
     LocalLlmPresetId::Qwen2b,
+    LocalLlmPresetId::Qwen08b,
     LocalLlmPresetId::Qwen3_06b,
     LocalLlmPresetId::Qwen3_17b,
 ];
@@ -108,6 +111,7 @@ impl LocalLlmPresetId {
         match self {
             Self::Qwen4_9b => "qwen4-9b",
             Self::Qwen4_35bLite => "qwen4-35b-lite",
+            Self::Qwen08b => "qwen3.5-0.8b",
             Self::Qwen2b => "qwen3.5-2b",
             Self::Qwen4b => "qwen3.5-4b",
             Self::Qwen9b => "qwen3.5-9b",
@@ -124,6 +128,7 @@ impl LocalLlmPresetId {
         match self {
             Self::Qwen4_9b => "Qwen4 9B 轻量版",
             Self::Qwen4_35bLite => "Qwen4 35B-A3B Lite",
+            Self::Qwen08b => "Qwen3.5 0.8B",
             Self::Qwen2b => "Qwen3.5 2B",
             Self::Qwen4b => "Qwen3.5 4B",
             Self::Qwen9b => "Qwen3.5 9B",
@@ -136,11 +141,12 @@ impl LocalLlmPresetId {
         match self {
             Self::Qwen4_9b => "社区剪枝 40 层 MoE，8–16G 内存直跑",
             Self::Qwen4_35bLite => "社区 REAP-224 单文件，激活 3B，高配精翻",
-            Self::Qwen2b => "最新轻快主力，低内存流畅",
+            Self::Qwen08b => "508MB 新代超轻主力，手机流畅省电",
+            Self::Qwen2b => "1.2GB 端侧高配主力，长句更稳",
             Self::Qwen4b => "中文稳健主力，学术长句精准",
             Self::Qwen9b => "满血 9B 稠密双语，多语种极稳",
-            Self::Qwen3_06b => "极速小巧，低配设备秒出",
-            Self::Qwen3_17b => "经典双语，均衡流畅",
+            Self::Qwen3_06b => "378MB 极速小巧，低内存秒开",
+            Self::Qwen3_17b => "1.0GB 经典双语，均衡流畅",
         }
     }
 
@@ -152,7 +158,7 @@ impl LocalLlmPresetId {
         match self {
             Self::Qwen4_9b => " Qwen4 9B 轻量版",
             Self::Qwen4_35bLite => " Qwen4 35B-A3B Lite",
-            Self::Qwen2b | Self::Qwen4b | Self::Qwen9b => " Qwen3.5 模型",
+            Self::Qwen08b | Self::Qwen2b | Self::Qwen4b | Self::Qwen9b => " Qwen3.5 轻量模型",
             Self::Qwen3_06b | Self::Qwen3_17b => " Qwen3 端侧模型",
         }
     }
@@ -161,10 +167,18 @@ impl LocalLlmPresetId {
         matches!(self, Self::Qwen4_9b | Self::Qwen4_35bLite)
     }
 
+    pub(crate) fn is_mobile_supported(self) -> bool {
+        matches!(
+            self,
+            Self::Qwen3_06b | Self::Qwen08b | Self::Qwen3_17b | Self::Qwen2b
+        )
+    }
+
     pub(crate) fn file(self) -> &'static str {
         match self {
             Self::Qwen4_9b => "Qwen4-9B-Preview.gguf",
             Self::Qwen4_35bLite => "Qwen4-35B-A3B-UD-IQ2_XXS-REAP224-Engram-Q2_0.gguf",
+            Self::Qwen08b => "Qwen3.5-0.8B-Q4_K_M.gguf",
             Self::Qwen2b => "Qwen3.5-2B-Q4_K_M.gguf",
             Self::Qwen4b => "Qwen3.5-4B-Q4_K_M.gguf",
             Self::Qwen9b => "Qwen3.5-9B-Q4_K_M.gguf",
@@ -184,6 +198,11 @@ impl LocalLlmPresetId {
                 "Poindexter-Labs/Qwen4-35B-A3B-Lite",
                 15_975_453_888,
                 "6d0ac915ead0bb74c678f8c9b525086156d965d04b090e1d7c74a0510947d4a1",
+            ),
+            Self::Qwen08b => (
+                "unsloth/Qwen3.5-0.8B-GGUF",
+                532_517_120,
+                "bd258782e35f7f458f8aced1adc053e6e92e89bc735ba3be89d38a06121dc517",
             ),
             Self::Qwen2b => (
                 "unsloth/Qwen3.5-2B-GGUF",
@@ -425,9 +444,9 @@ impl LocalLlm {
             } else if installed {
                 "本地大模型已下载，点击一键启动"
             } else if IS_MOBILE && native_engine {
-                "已内置 ARM64 原生 llama.cpp 引擎，支持手机本地跑 Qwen4 / Qwen3.5 / Qwen3 与自定义 GGUF"
+                "已内置 ARM64 轻量化 llama.cpp 引擎，推荐 0.6B–2B 手机小模型离线运行"
             } else if IS_MOBILE {
-                "点击一键下载内置 Qwen3 端侧模型，完全离线可用"
+                "点击一键下载内置 Qwen3 轻量端侧模型，完全离线可用"
             } else {
                 "点击一键部署，自动下载最新版推理引擎与 Qwen4 / Qwen3.5 本地大模型"
             },
@@ -941,6 +960,12 @@ async fn deploy(
         return Err(notice.into());
     }
     let android_native = find_android_native_server();
+    if IS_MOBILE && !preset.is_mobile_supported() {
+        return Err(
+            "该模型体积过大，超出手机内存与散热承载上限，请选择 0.6B–2B 手机轻量化模型。"
+                .into(),
+        );
+    }
     if IS_MOBILE
         && android_native.is_none()
         && !matches!(
@@ -949,7 +974,7 @@ async fn deploy(
         )
     {
         return Err(
-            "当前设备未内置 ARM64 原生引擎，请选择 Qwen3 0.6B / 1.7B，或在 ARM64 安卓真机上运行 Qwen3.5 / Qwen4。"
+            "当前设备未内置 ARM64 原生引擎，请选择 Qwen3 0.6B / 1.7B，或在 ARM64 安卓真机上运行 Qwen3.5 0.8B / 2B。"
                 .into(),
         );
     }
@@ -1696,7 +1721,7 @@ fn start_server_for_path(
             "--port",
             &port.to_string(),
             "--ctx-size",
-            if is_android_native { "2048" } else { "4096" },
+            if is_android_native { "1536" } else { "4096" },
             "--reasoning",
             "off",
             "--alias",
@@ -1704,11 +1729,24 @@ fn start_server_for_path(
         ]);
     if is_android_native {
         let threads = std::thread::available_parallelism()
-            .map(|p| (p.get() / 2).clamp(2, 6))
+            .map(|p| (p.get() / 2).clamp(2, 4))
             .unwrap_or(4);
         command
             .env("LD_LIBRARY_PATH", &work_dir)
-            .args(["--threads", &threads.to_string()]);
+            .args([
+                "--threads",
+                &threads.to_string(),
+                "--parallel",
+                "1",
+                "--batch-size",
+                "256",
+                "--ubatch-size",
+                "128",
+                "--cache-type-k",
+                "q8_0",
+                "--cache-type-v",
+                "q8_0",
+            ]);
     }
     if use_jinja {
         command.arg("--jinja");

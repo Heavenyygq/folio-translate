@@ -55,7 +55,7 @@ export function MobileOnboardingSheet({
   const [step, setStep] = useState<0 | 1 | 2>(0);
   const [profile, setProfile] = useState<DeviceProfile | null>(null);
   const [loading, setLoading] = useState(false);
-  const [selectedPreset, setSelectedPreset] = useState<LocalLlmPresetId>("qwen3.5-2b");
+  const [selectedPreset, setSelectedPreset] = useState<LocalLlmPresetId>("qwen3.5-0.8b");
   const [switchingDir, setSwitchingDir] = useState(false);
   const onCellular = isCellularNetwork();
 
@@ -144,13 +144,13 @@ export function MobileOnboardingSheet({
                 原版保留双语阅读，也支持手机离线跑大模型
               </h2>
               <p className="text-[0.84rem] leading-relaxed text-[var(--m3-on-surface-variant)]">
-                导入 PDF / Word / PPT 即可一次翻译、四种排版随时切换；内置免费 AI 开箱即用，也可按手机配置离线部署 Qwen4 / Qwen3.5 本地模型。
+                导入 PDF / Word / PPT 即可原版保排版阅读与四排切换；内置免费 AI 开箱即用，也可按手机内存选配 0.6B–2B 轻量离线模型。
               </p>
 
               <div className="space-y-2 pt-1">
                 {[
-                  { title: "原版保排版文档翻译", desc: "支持论文、合同、幻灯片与相册识字，译后自由切双栏/上下对照" },
-                  { title: "原生 ARM64 离线模型", desc: "免 Root 免 Termux，断网直接本地翻译隐私文件" },
+                  { title: "原版 PDF 渲染与双语对照", desc: "支持论文双栏/图表保留渲染，译后随时切换原版渲染与逐段精读" },
+                  { title: "手机轻量化离线模型", desc: "精选 378MB–1.2GB 轻量端侧模型，省电省内存断网直跑" },
                   { title: "侧滑分层回退 & 大字适配", desc: "全面屏手势友好，支持三档界面字号" },
                 ].map((item) => (
                   <div
