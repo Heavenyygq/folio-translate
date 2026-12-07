@@ -32,9 +32,24 @@ fn embed_llama_runtime() {
     let out = PathBuf::from(env::var_os("OUT_DIR").expect("Cargo sets OUT_DIR"));
     let mut dlls = String::from("&[");
     if let Some(redist) = env::var_os("VCToolsRedistDir") {
-        let redist = PathBuf::from(redist)
-            .join("x64")
-            .join("Microsoft.VC143.CRT");
+        let x64_dir = PathBuf::from(redist).join("x64");
+        let mut candidates: Vec<PathBuf> = fs::read_dir(&x64_dir)
+            .ok()
+            .into_iter()
+            .flatten()
+            .filter_map(|e| e.ok().map(|e| e.path()))
+            .filter(|p| {
+                p.is_dir()
+                    && p.file_name()
+                        .and_then(|n| n.to_str())
+                        .is_some_and(|n| n.starts_with("Microsoft.VC") && n.ends_with(".CRT"))
+                    && p.join("msvcp140.dll").is_file()
+            })
+            .collect();
+        candidates.sort();
+        let redist = candidates
+            .pop()
+            .unwrap_or_else(|| x64_dir.join("Microsoft.VC143.CRT"));
         for name in ["msvcp140.dll", "vcruntime140.dll", "vcruntime140_1.dll"] {
             let source = redist.join(name);
             println!("cargo:rerun-if-changed={}", source.display());
