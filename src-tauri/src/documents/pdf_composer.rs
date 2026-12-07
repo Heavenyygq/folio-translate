@@ -223,9 +223,15 @@ fn build_translated_pdf_from_segments(
         if page_has_bbox {
             if let Some(orig_id) = imported_orig_pages.as_ref().and_then(|v| v.get(index).copied()) {
                 if let Ok(orig_form) = page_form(&mut document, orig_id) {
-                    let stream = overlay_translation_page(
+                    let captured_styles = strip_translated_text_from_form(
+                        &mut document,
                         &orig_form,
                         &segs,
+                    );
+                    let stream = compose_vector_replaced_page(
+                        &orig_form,
+                        &segs,
+                        &captured_styles,
                         han_font,
                         &mut glyphs,
                     )?;
@@ -280,9 +286,443 @@ fn build_translated_pdf_from_segments(
     Ok(document)
 }
 
-fn overlay_translation_page(
+#[derive(Clone, Copy)]
+struct CapturedTextStyle {
+    rgb: [f32; 3],
+    has_rgb: bool,
+    font_size: f32,
+    hits: usize,
+}
+
+impl Default for CapturedTextStyle {
+    fn default() -> Self {
+        Self {
+            rgb: [0.08, 0.08, 0.10],
+            has_rgb: false,
+            font_size: 0.0,
+            hits: 0,
+        }
+    }
+}
+
+#[inline]
+fn mat_mul(a: [f32; 6], b: [f32; 6]) -> [f32; 6] {
+    [
+        a[0] * b[0] + a[1] * b[2],
+        a[0] * b[1] + a[1] * b[3],
+        a[2] * b[0] + a[3] * b[2],
+        a[2] * b[1] + a[3] * b[3],
+        a[4] * b[0] + a[5] * b[2] + b[4],
+        a[4] * b[1] + a[5] * b[3] + b[5],
+    ]
+}
+
+#[inline]
+fn mat_apply(m: [f32; 6], x: f32, y: f32) -> (f32, f32) {
+    (m[0] * x + m[2] * y + m[4], m[1] * x + m[3] * y + m[5])
+}
+
+fn op_f32(op: &Operation, idx: usize) -> Option<f32> {
+    match op.operands.get(idx)? {
+        Object::Integer(v) => Some(*v as f32),
+        Object::Real(v) if v.is_finite() => Some(*v),
+        _ => None,
+    }
+}
+
+fn extract_matrix_from_dict(document: &Document, dict: &Dictionary) -> [f32; 6] {
+    if let Ok(obj) = dict.get(b"Matrix") {
+        if let Ok(arr) = resolve(document, obj).and_then(|v| v.as_array().map_err(AppError::from)) {
+            if arr.len() == 6 {
+                let mut m = [1.0, 0.0, 0.0, 1.0, 0.0, 0.0];
+                let mut ok = true;
+                for (i, item) in arr.iter().enumerate() {
+                    if let Ok(v) = number(document, item) {
+                        m[i] = v;
+                    } else {
+                        ok = false;
+                        break;
+                    }
+                }
+                if ok {
+                    return m;
+                }
+            }
+        }
+    }
+    [1.0, 0.0, 0.0, 1.0, 0.0, 0.0]
+}
+
+fn find_matching_segment(
+    vx: f32,
+    vy: f32,
+    bboxes: &[Option<[f32; 4]>],
+) -> Option<usize> {
+    // Pass 1: exact interior hit (with tiny baseline tolerance)
+    for (idx, bbox) in bboxes.iter().enumerate() {
+        let Some([nx, ny, nw, nh]) = *bbox else { continue };
+        let pad_x = 0.010_f32;
+        let pad_y = 0.008_f32;
+        if vx >= nx - pad_x
+            && vx <= nx + nw + pad_x
+            && vy >= ny - pad_y
+            && vy <= ny + nh + pad_y
+        {
+            return Some(idx);
+        }
+    }
+    // Pass 2: slight tolerance for shifted descenders/superscripts inside a translated block
+    for (idx, bbox) in bboxes.iter().enumerate() {
+        let Some([nx, ny, nw, nh]) = *bbox else { continue };
+        let pad_x = 0.018_f32;
+        let pad_y = 0.014_f32;
+        if vx >= nx - pad_x
+            && vx <= nx + nw + pad_x
+            && vy >= ny - pad_y
+            && vy <= ny + nh + pad_y
+        {
+            return Some(idx);
+        }
+    }
+    None
+}
+
+/// True PDF content-stream text-operator stripper (BabelDOC-style, zero white masks!).
+/// Walks `q/Q/cm/BT/ET/Tm/Td/TD/T*/TL/Tf/g/rg/k/sc/scn` and selectively erases ONLY
+/// text-drawing operators (`Tj`, `TJ`, `'`, `"`) whose upright visual coordinates fall
+/// inside translated segment bboxes — leaving 100% of vector graphics, table shading,
+/// borders, images, and protected math equations untouched!
+fn strip_translated_text_from_form(
+    document: &mut Document,
     orig_form: &PageForm,
     segments: &[&BilingualSegment],
+) -> Vec<CapturedTextStyle> {
+    let bboxes: Vec<Option<[f32; 4]>> = segments.iter().map(|s| valid_bbox(s.bbox)).collect();
+    let mut styles = vec![CapturedTextStyle::default(); segments.len()];
+    strip_stream_recursive(
+        document,
+        orig_form.id,
+        orig_form.matrix,
+        orig_form.width,
+        orig_form.height,
+        &bboxes,
+        &mut styles,
+        0,
+    );
+    styles
+}
+
+fn strip_stream_recursive(
+    document: &mut Document,
+    form_id: ObjectId,
+    base_to_upright: [f32; 6],
+    page_w: f32,
+    page_h: f32,
+    bboxes: &[Option<[f32; 4]>],
+    styles: &mut [CapturedTextStyle],
+    depth: usize,
+) -> bool {
+    if depth > 4 || page_w <= 0.0 || page_h <= 0.0 {
+        return false;
+    }
+    let (raw_bytes, xobject_map) = {
+        let Ok(stream) = document.get_object(form_id).and_then(|o| o.as_stream()) else {
+            return false;
+        };
+        let bytes = stream
+            .decompressed_content()
+            .unwrap_or_else(|_| stream.content.clone());
+        let mut xmap: BTreeMap<Vec<u8>, ObjectId> = BTreeMap::new();
+        if let Ok(res_obj) = stream.dict.get(b"Resources") {
+            if let Ok(res_dict) = resolve(document, res_obj).and_then(|o| o.as_dict().map_err(AppError::from)) {
+                if let Ok(xobj_entry) = res_dict.get(b"XObject") {
+                    if let Ok(xdict) = resolve(document, xobj_entry).and_then(|o| o.as_dict().map_err(AppError::from)) {
+                        for (k, v) in xdict.iter() {
+                            if let Ok(ref_id) = v.as_reference() {
+                                xmap.insert(k.clone(), ref_id);
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        (bytes, xmap)
+    };
+
+    let Ok(content) = Content::decode(&raw_bytes) else {
+        return false;
+    };
+
+    let mut ctm: [f32; 6] = [1.0, 0.0, 0.0, 1.0, 0.0, 0.0];
+    let mut ctm_stack: Vec<[f32; 6]> = Vec::new();
+    let mut fill_rgb: [f32; 3] = [0.0, 0.0, 0.0];
+    let mut fill_stack: Vec<[f32; 3]> = Vec::new();
+
+    let mut in_text = false;
+    let mut tm: [f32; 6] = [1.0, 0.0, 0.0, 1.0, 0.0, 0.0];
+    let mut tlm: [f32; 6] = [1.0, 0.0, 0.0, 1.0, 0.0, 0.0];
+    let mut tl: f32 = 0.0;
+    let mut font_size: f32 = 10.0;
+
+    let mut out_ops: Vec<Operation> = Vec::with_capacity(content.operations.len());
+    let mut modified = false;
+    let mut cloned_xobjects: BTreeMap<Vec<u8>, ObjectId> = BTreeMap::new();
+
+    for op in content.operations {
+        let name = op.operator.as_str();
+        match name {
+            "q" => {
+                ctm_stack.push(ctm);
+                fill_stack.push(fill_rgb);
+                out_ops.push(op);
+            }
+            "Q" => {
+                if let Some(prev) = ctm_stack.pop() {
+                    ctm = prev;
+                }
+                if let Some(prev_c) = fill_stack.pop() {
+                    fill_rgb = prev_c;
+                }
+                out_ops.push(op);
+            }
+            "cm" => {
+                if let (Some(a), Some(b), Some(c), Some(d), Some(e), Some(f)) = (
+                    op_f32(&op, 0),
+                    op_f32(&op, 1),
+                    op_f32(&op, 2),
+                    op_f32(&op, 3),
+                    op_f32(&op, 4),
+                    op_f32(&op, 5),
+                ) {
+                    ctm = mat_mul([a, b, c, d, e, f], ctm);
+                }
+                out_ops.push(op);
+            }
+            "g" => {
+                if let Some(gray) = op_f32(&op, 0) {
+                    let g = gray.clamp(0.0, 1.0);
+                    fill_rgb = [g, g, g];
+                }
+                out_ops.push(op);
+            }
+            "rg" => {
+                if let (Some(r), Some(g), Some(b)) = (op_f32(&op, 0), op_f32(&op, 1), op_f32(&op, 2)) {
+                    fill_rgb = [r.clamp(0.0, 1.0), g.clamp(0.0, 1.0), b.clamp(0.0, 1.0)];
+                }
+                out_ops.push(op);
+            }
+            "k" => {
+                if let (Some(c), Some(m), Some(y), Some(k)) = (
+                    op_f32(&op, 0),
+                    op_f32(&op, 1),
+                    op_f32(&op, 2),
+                    op_f32(&op, 3),
+                ) {
+                    let r = (1.0 - c.clamp(0.0, 1.0)) * (1.0 - k.clamp(0.0, 1.0));
+                    let g = (1.0 - m.clamp(0.0, 1.0)) * (1.0 - k.clamp(0.0, 1.0));
+                    let b = (1.0 - y.clamp(0.0, 1.0)) * (1.0 - k.clamp(0.0, 1.0));
+                    fill_rgb = [r.clamp(0.0, 1.0), g.clamp(0.0, 1.0), b.clamp(0.0, 1.0)];
+                }
+                out_ops.push(op);
+            }
+            "sc" | "scn" => {
+                if op.operands.len() == 1 {
+                    if let Some(gray) = op_f32(&op, 0) {
+                        let g = gray.clamp(0.0, 1.0);
+                        fill_rgb = [g, g, g];
+                    }
+                } else if op.operands.len() >= 3 {
+                    if let (Some(r), Some(g), Some(b)) = (op_f32(&op, 0), op_f32(&op, 1), op_f32(&op, 2)) {
+                        fill_rgb = [r.clamp(0.0, 1.0), g.clamp(0.0, 1.0), b.clamp(0.0, 1.0)];
+                    }
+                }
+                out_ops.push(op);
+            }
+            "BT" => {
+                in_text = true;
+                tm = [1.0, 0.0, 0.0, 1.0, 0.0, 0.0];
+                tlm = [1.0, 0.0, 0.0, 1.0, 0.0, 0.0];
+                out_ops.push(op);
+            }
+            "ET" => {
+                in_text = false;
+                out_ops.push(op);
+            }
+            "Tf" => {
+                if let Some(sz) = op_f32(&op, 1) {
+                    font_size = sz.abs().max(1.0);
+                }
+                out_ops.push(op);
+            }
+            "TL" => {
+                if let Some(v) = op_f32(&op, 0) {
+                    tl = v;
+                }
+                out_ops.push(op);
+            }
+            "Tm" => {
+                if let (Some(a), Some(b), Some(c), Some(d), Some(e), Some(f)) = (
+                    op_f32(&op, 0),
+                    op_f32(&op, 1),
+                    op_f32(&op, 2),
+                    op_f32(&op, 3),
+                    op_f32(&op, 4),
+                    op_f32(&op, 5),
+                ) {
+                    tm = [a, b, c, d, e, f];
+                    tlm = tm;
+                }
+                out_ops.push(op);
+            }
+            "Td" => {
+                if let (Some(tx), Some(ty)) = (op_f32(&op, 0), op_f32(&op, 1)) {
+                    tlm = mat_mul([1.0, 0.0, 0.0, 1.0, tx, ty], tlm);
+                    tm = tlm;
+                }
+                out_ops.push(op);
+            }
+            "TD" => {
+                if let (Some(tx), Some(ty)) = (op_f32(&op, 0), op_f32(&op, 1)) {
+                    tl = -ty;
+                    tlm = mat_mul([1.0, 0.0, 0.0, 1.0, tx, ty], tlm);
+                    tm = tlm;
+                }
+                out_ops.push(op);
+            }
+            "T*" => {
+                tlm = mat_mul([1.0, 0.0, 0.0, 1.0, 0.0, -tl], tlm);
+                tm = tlm;
+                out_ops.push(op);
+            }
+            "Tj" | "TJ" | "'" | "\"" if in_text => {
+                let advances_line = matches!(name, "'" | "\"");
+                if advances_line {
+                    tlm = mat_mul([1.0, 0.0, 0.0, 1.0, 0.0, -tl], tlm);
+                    tm = tlm;
+                }
+                let trm = mat_mul(tm, mat_mul(ctm, base_to_upright));
+                let rendered_size = (font_size * trm[2].hypot(trm[3]).max(trm[0].hypot(trm[1]))).max(4.0);
+                // Baseline origin + slight upward offset into glyph center
+                let (ux, uy) = mat_apply(trm, 0.0, font_size * 0.32);
+                let vx = ux / page_w;
+                let vy = 1.0 - (uy / page_h);
+
+                if let Some(seg_idx) = find_matching_segment(vx, vy, bboxes) {
+                    let st = &mut styles[seg_idx];
+                    if !st.has_rgb {
+                        st.rgb = fill_rgb;
+                        st.has_rgb = true;
+                    }
+                    if st.font_size <= 0.0 {
+                        st.font_size = rendered_size;
+                    }
+                    st.hits += 1;
+                    modified = true;
+                    if advances_line {
+                        // Preserve exact line cursor for any subsequent non-stripped text!
+                        out_ops.push(Operation::new("T*", vec![]));
+                    }
+                } else {
+                    out_ops.push(op);
+                }
+            }
+            "Do" => {
+                if let Some(Object::Name(xname)) = op.operands.first() {
+                    if let Some(&child_id) = xobject_map.get(xname) {
+                        let is_form_xobj = document
+                            .get_object(child_id)
+                            .and_then(|o| o.as_stream())
+                            .ok()
+                            .and_then(|s| s.dict.get(b"Subtype").ok())
+                            .and_then(|v| v.as_name().ok())
+                            == Some(b"Form".as_slice());
+                        if is_form_xobj {
+                            let child_mat = document
+                                .get_object(child_id)
+                                .and_then(|o| o.as_stream())
+                                .map(|s| extract_matrix_from_dict(document, &s.dict))
+                                .unwrap_or([1.0, 0.0, 0.0, 1.0, 0.0, 0.0]);
+                            let cloned_id = if let Some(&existing) = cloned_xobjects.get(xname) {
+                                existing
+                            } else if let Ok(cloned_obj) = document.get_object(child_id).cloned() {
+                                let new_id = document.add_object(cloned_obj);
+                                cloned_xobjects.insert(xname.clone(), new_id);
+                                new_id
+                            } else {
+                                child_id
+                            };
+                            let combined = mat_mul(child_mat, mat_mul(ctm, base_to_upright));
+                            if strip_stream_recursive(
+                                document,
+                                cloned_id,
+                                combined,
+                                page_w,
+                                page_h,
+                                bboxes,
+                                styles,
+                                depth + 1,
+                            ) {
+                                modified = true;
+                            }
+                        }
+                    }
+                }
+                out_ops.push(op);
+            }
+            _ => out_ops.push(op),
+        }
+    }
+
+    if modified {
+        if let Ok(encoded) = (Content { operations: out_ops }).encode() {
+            if let Ok(Object::Stream(stream)) = document.get_object_mut(form_id) {
+                stream.dict.remove(b"Filter");
+                stream.dict.remove(b"DecodeParms");
+                stream.set_plain_content(encoded);
+            }
+        }
+        if !cloned_xobjects.is_empty() {
+            // Update this Form XObject's own Resources/XObject dict to point to cleaned child Form XObjects
+            let updated_res = {
+                document
+                    .get_object(form_id)
+                    .and_then(|o| o.as_stream())
+                    .ok()
+                    .and_then(|s| s.dict.get(b"Resources").ok())
+                    .and_then(|r| resolve(document, r).ok())
+                    .and_then(|r| r.as_dict().ok())
+                    .cloned()
+            };
+            if let Some(mut res_dict) = updated_res {
+                let mut xdict = res_dict
+                    .get(b"XObject")
+                    .ok()
+                    .and_then(|x| resolve(document, x).ok())
+                    .and_then(|x| x.as_dict().ok())
+                    .cloned()
+                    .unwrap_or_default();
+                for (k, new_id) in cloned_xobjects {
+                    xdict.set(k, Object::Reference(new_id));
+                }
+                res_dict.set("XObject", xdict);
+                if let Ok(Object::Stream(stream)) = document.get_object_mut(form_id) {
+                    stream.dict.set("Resources", res_dict);
+                }
+            }
+        }
+    }
+    modified
+}
+
+/// Composes the final native vector PDF page:
+/// - Draws the cleaned original vector page (`/PageOrig Do`: charts, borders, shading, images,
+///   and protected formulas 100% intact; original translated text operators cleanly erased).
+/// - Typesets crisp translated vector text directly on top with ZERO white patch rectangles
+///   and exact preserved original text color & font scale!
+fn compose_vector_replaced_page(
+    orig_form: &PageForm,
+    segments: &[&BilingualSegment],
+    captured_styles: &[CapturedTextStyle],
     han_font: usize,
     glyphs: &mut [BTreeSet<char>; 4],
 ) -> Result<Stream> {
@@ -295,7 +735,7 @@ fn overlay_translation_page(
         Operation::new("Q", vec![]),
     ];
 
-    for seg in segments {
+    for (seg_idx, seg) in segments.iter().enumerate() {
         let Some([nx, ny, nw, nh]) = valid_bbox(seg.bbox) else {
             continue;
         };
@@ -317,68 +757,93 @@ fn overlay_translation_page(
             continue;
         }
 
+        let style = captured_styles.get(seg_idx).copied().unwrap_or_default();
         let x = (nx.clamp(0.0, 0.98) * width).max(2.0);
-        let box_w = (nw.clamp(0.02, 1.0 - nx.clamp(0.0, 0.98)) * width)
+        let raw_box_w = (nw.clamp(0.02, 1.0 - nx.clamp(0.0, 0.98)) * width)
             .min((width - x - 2.0).max(16.0))
             .max(16.0);
         let top_y = ((1.0 - ny.clamp(0.0, 0.98)) * height).min(height - 2.0);
-        let raw_h = (nh.clamp(0.008, 1.0 - ny.clamp(0.0, 0.98)) * height).max(10.0);
+        let raw_h = (nh.clamp(0.008, 1.0 - ny.clamp(0.0, 0.98)) * height).max(9.0);
         let bottom_y = (top_y - raw_h).max(2.0);
-        let box_h = (top_y - bottom_y).max(10.0);
+        let box_h = (top_y - bottom_y).max(9.0);
 
-        // Paint a clean paper-white opaque mask over the original text region while preserving surrounding graphics.
-        let pad = 1.5_f32;
-        let mask_x = (x - pad).max(0.0);
-        let mask_y = (bottom_y - pad).max(0.0);
-        let mask_w = (box_w + pad * 2.0).min(width - mask_x);
-        let mask_h = (box_h + pad * 2.0).min(height - mask_y);
-        operations.extend([
-            Operation::new("q", vec![]),
-            Operation::new("rg", vec![0.992.into(), 0.992.into(), 0.988.into()]),
-            Operation::new(
-                "re",
-                vec![mask_x.into(), mask_y.into(), mask_w.into(), mask_h.into()],
-            ),
-            Operation::new("f", vec![]),
-            Operation::new("Q", vec![]),
-        ]);
-
-        let inner_w = (box_w - 2.0).max(12.0);
-        let inner_h = (box_h - 1.0).max(8.0);
-        let mut size = match seg.block_type {
-            BlockType::Heading => 13.5_f32.min(inner_h * 0.78).max(6.5),
-            _ => 10.5_f32.min(inner_h * 0.78).max(5.5),
+        // Determine natural font size from the original PDF stream (exact fidelity!)
+        let orig_pt = if style.font_size >= 4.5 && style.font_size <= 48.0 {
+            style.font_size
+        } else {
+            match seg.block_type {
+                BlockType::Heading => 13.0_f32.min(box_h * 0.80).max(6.5),
+                _ => 9.8_f32.min(box_h * 0.80).max(5.5),
+            }
         };
-        let line_height_ratio = 1.24_f32;
+        let is_single_line_orig = box_h <= orig_pt * 1.75;
+        // Allow gentle right-side breathing room on single-line titles/captions so they stay 1 clean line
+        let box_w = if is_single_line_orig {
+            (raw_box_w * 1.12).min((width - x - 4.0).max(raw_box_w))
+        } else {
+            raw_box_w
+        };
+
+        // Fallback safety net ONLY when original text could NOT be stripped (e.g. outlined Type3 glyph).
+        // For all standard PDFs (style.hits > 0): ZERO opaque mask! True PDF vector background shines through!
+        if style.hits == 0 {
+            let pad = 1.0_f32;
+            let mask_x = (x - pad).max(0.0);
+            let mask_y = (bottom_y - pad).max(0.0);
+            let mask_w = (raw_box_w + pad * 2.0).min(width - mask_x);
+            let mask_h = (box_h + pad * 2.0).min(height - mask_y);
+            operations.extend([
+                Operation::new("q", vec![]),
+                Operation::new("rg", vec![1.0.into(), 1.0.into(), 1.0.into()]),
+                Operation::new(
+                    "re",
+                    vec![mask_x.into(), mask_y.into(), mask_w.into(), mask_h.into()],
+                ),
+                Operation::new("f", vec![]),
+                Operation::new("Q", vec![]),
+            ]);
+        }
+
+        let inner_w = (box_w - 1.0).max(12.0);
+        let inner_h = (box_h + 1.0).max(8.0);
+        let mut size = orig_pt.min(inner_h * 0.92).max(5.0);
+        let line_height_ratio = if is_single_line_orig { 1.15_f32 } else { 1.28_f32 };
         let lines = loop {
             let lines = wrap_translation(&text, (inner_w / size).max(1.0));
-            if lines.len() as f32 * size * line_height_ratio <= inner_h + 1.5 || size <= 4.6 {
+            let needed_h = lines.len() as f32 * size * line_height_ratio;
+            if needed_h <= inner_h + 1.5 || size <= 4.6 {
                 break lines;
             }
-            size *= 0.90;
+            size *= 0.92;
         };
+
+        let clip_x = (x - 1.0).max(0.0);
+        let clip_y = (bottom_y - 2.0).max(0.0);
+        let clip_w = (box_w + 3.0).min(width - clip_x);
+        let clip_h = (box_h + 4.0).min(height - clip_y);
+        let [r, g, b] = style.rgb;
 
         operations.extend([
             Operation::new("q", vec![]),
             Operation::new(
                 "re",
-                vec![mask_x.into(), mask_y.into(), mask_w.into(), mask_h.into()],
+                vec![clip_x.into(), clip_y.into(), clip_w.into(), clip_h.into()],
             ),
             Operation::new("W", vec![]),
             Operation::new("n", vec![]),
             Operation::new("BT", vec![]),
-            Operation::new("rg", vec![0.08.into(), 0.08.into(), 0.10.into()]),
+            Operation::new("rg", vec![r.into(), g.into(), b.into()]),
         ]);
         for (line_idx, line) in lines.iter().enumerate() {
-            let baseline_y = top_y - size * (0.92 + line_idx as f32 * line_height_ratio);
-            if baseline_y < bottom_y - size * 0.3 {
+            let baseline_y = top_y - size * (0.88 + line_idx as f32 * line_height_ratio);
+            if baseline_y < bottom_y - size * 0.35 {
                 break;
             }
             draw_translation_line(
                 &mut operations,
                 line,
                 size,
-                x + 1.0,
+                x,
                 baseline_y,
                 han_font,
                 glyphs,
@@ -849,12 +1314,20 @@ mod tests {
     }
 
     #[test]
-    fn composes_overlay_pdf_preserving_original_page_when_bboxes_present() {
+    fn replaces_text_operators_in_stream_without_white_mask_preserving_vector_graphics_and_color() {
         let dir = tempfile::tempdir().unwrap();
         let source_path = dir.path().join("paper.pdf");
         let mut source = Document::with_version("1.7");
         let parent = source.new_object_id();
-        let contents = source.add_object(Stream::new(Dictionary::new(), b"% original vector graphic".to_vec()));
+        // Original page has: (1) a blue vector chart rect, (2) red English text inside bbox, (3) math equation outside bbox
+        let raw_stream = concat!(
+            "0.18 0.42 0.85 rg 345 495 32 45 re f\n",
+            "0.82 0.30 0.22 rg\n",
+            "BT /F1 12 Tf 1 0 0 1 60 720 Tm (Original English Abstract) Tj ET\n",
+            "0 0 0 rg\n",
+            "BT /F1 11 Tf 1 0 0 1 60 300 Tm (E = mc^2) Tj ET\n"
+        );
+        let contents = source.add_object(Stream::new(Dictionary::new(), raw_stream.as_bytes().to_vec()));
         let page = source.add_object(dictionary! {
             "Type" => "Page",
             "Parent" => parent,
@@ -870,12 +1343,13 @@ mod tests {
         source.trailer.set("Root", catalog);
         source.save(&source_path).unwrap();
 
-        let mut seg = documents::new_segment(0, 0, BlockType::Paragraph, "Abstract text".into());
-        seg.target_text = "摘要译文内容".into();
-        seg.bbox = Some([0.1, 0.12, 0.8, 0.08]);
+        // Point (60, 720) in 595x842 => vx = 0.1008, vy = 1 - (720 + 3.84)/842 = 0.1403
+        let mut seg = documents::new_segment(0, 0, BlockType::Paragraph, "Original English Abstract".into());
+        seg.target_text = "原版矢量内容流中文摘要".into();
+        seg.bbox = Some([0.09, 0.12, 0.70, 0.06]);
 
         let artifact = BilingualDocumentArtifact {
-            job_id: "test-pdf-overlay".into(),
+            job_id: "test-pdf-vector-replace".into(),
             created_at: chrono::Utc::now(),
             meta: documents::inspect_document(&source_path).unwrap(),
             source_lang: "en".into(),
@@ -898,10 +1372,18 @@ mod tests {
         let res = resolve(&pdf, page_dict.get(b"Resources").unwrap()).unwrap().as_dict().unwrap();
         let xobjs = resolve(&pdf, res.get(b"XObject").unwrap()).unwrap().as_dict().unwrap();
         let orig_form = resolve(&pdf, xobjs.get(b"PageOrig").unwrap()).unwrap().as_stream().unwrap();
-        assert_eq!(orig_form.content, b"% original vector graphic");
+        let cleaned_orig = String::from_utf8_lossy(&orig_form.content);
+        // 1. Original translated English operator MUST be erased (zero ghosting!)
+        assert!(!cleaned_orig.contains("Original English Abstract"));
+        // 2. Vector bar chart AND untouched math equation MUST stay 100% intact!
+        assert!(cleaned_orig.contains("345 495 32 45 re"));
+        assert!(cleaned_orig.contains("E = mc^2"));
+
         let page_stream = pdf.get_page_content(pages[0]).unwrap();
         let stream_text = String::from_utf8_lossy(&page_stream);
-        assert!(stream_text.contains("/PageOrig Do"));
-        assert!(stream_text.contains("BT"));
+        // 3. ZERO white mask rectangle `f` in outer translated stream!
+        assert!(!stream_text.contains("\nf\n") && !stream_text.contains(" re\nf"));
+        // 4. Inherited exact original red text color `0.82 0.3 0.22 rg`!
+        assert!(stream_text.contains("0.82 0.3 0.22 rg"));
     }
 }

@@ -63,9 +63,6 @@ import {
 const PdfPreview = lazy(() =>
   import("@/components/preview/PdfPreview").then((m) => ({ default: m.PdfPreview }))
 );
-const PdfOverlayPreview = lazy(() =>
-  import("@/components/preview/PdfOverlayPreview").then((m) => ({ default: m.PdfOverlayPreview }))
-);
 const DocxPreview = lazy(() =>
   import("@/components/preview/DocxPreview").then((m) => ({ default: m.DocxPreview }))
 );
@@ -314,16 +311,8 @@ export function DocumentWorkbench({
     return () => window.clearInterval(timer);
   }, [focusedJob?.jobId, focusedJob?.startedAt, Boolean(progress)]);
 
-  const usesDecoupledPdfOverlay =
-    Boolean(activeArtifact) &&
-    activeArtifact?.meta.format === "pdf" &&
-    !activeArtifact.translatedMonoPath &&
-    isTauriRuntime() &&
-    !activeArtifact.jobId.startsWith("demo-") &&
-    Boolean(activeArtifact.segments.some((s) => Array.isArray(s.bbox) && s.bbox.length === 4));
-
   useEffect(() => {
-    if (!artifact || usesDecoupledPdfOverlay) {
+    if (!artifact) {
       setComposed(null);
       return;
     }
@@ -347,7 +336,7 @@ export function DocumentWorkbench({
     return () => {
       cancelled = true;
     };
-  }, [artifact, usesDecoupledPdfOverlay, layoutMode, order]);
+  }, [artifact, layoutMode, order]);
 
   useEffect(() => {
     if (!toast) return;
@@ -615,13 +604,12 @@ export function DocumentWorkbench({
   }
 
   const canRenderNativeBinary =
-    usesDecoupledPdfOverlay ||
-    (Boolean(composed) &&
-      isTauriRuntime() &&
-      Boolean(activeArtifact) &&
-      !activeArtifact!.jobId.startsWith("demo-") &&
-      activeArtifact!.meta.format !== "md" &&
-      activeArtifact!.meta.format !== "image");
+    Boolean(composed) &&
+    isTauriRuntime() &&
+    Boolean(artifact) &&
+    !artifact!.jobId.startsWith("demo-") &&
+    artifact!.meta.format !== "md" &&
+    artifact!.meta.format !== "image";
 
   // Native Tauri v2 OS file drag-and-drop (works anywhere on the document workbench with real local paths)
   const handlePickFileRef = useRef(handlePickFile);
@@ -1255,6 +1243,9 @@ export function DocumentWorkbench({
                           type="button"
                           onClick={() => {
                             setActivePageIndex(item.pageIndex);
+                            if (isStreaming) {
+                              void prioritizeDocumentPage(activeArtifact.jobId, item.pageIndex);
+                            }
                             const el = document.getElementById(`folio-page-${item.pageIndex}`);
                             if (el) {
                               el.scrollIntoView({ behavior: "smooth", block: "start" });
@@ -1454,7 +1445,7 @@ export function DocumentWorkbench({
                 </div>
               )}
 
-              <div key={usesDecoupledPdfOverlay ? "dual-layer" : `${layoutMode}-${order}`} className="motion-enter">
+              <div key={`${layoutMode}-${order}`} className="motion-enter">
                 {activeArtifact.meta.format === "image" &&
                   isTauriRuntime() &&
                   !activeArtifact.jobId.startsWith("demo-") && (
@@ -1470,33 +1461,7 @@ export function DocumentWorkbench({
                       />
                     </div>
                   )}
-                {usesDecoupledPdfOverlay && previewEngine === "native" ? (
-                  <Suspense
-                    fallback={
-                      <div className="flex h-64 items-center justify-center gap-2 text-[13.5px] text-ink-muted">
-                        <Loader2 className="h-4 w-4 animate-spin text-lapis" />
-                        正在加载双层实时 PDF 引擎...
-                      </div>
-                    }
-                  >
-                    <div className="mx-auto h-full max-w-6xl">
-                      <PdfOverlayPreview
-                        artifact={activeArtifact}
-                        layoutMode={layoutMode}
-                        order={order}
-                        streaming={isStreaming}
-                        streamingPercent={progress?.percent}
-                        onVisiblePageChange={(pageIdx) => {
-                          setActivePageIndex(pageIdx);
-                          if (isStreaming) {
-                            void prioritizeDocumentPage(activeArtifact.jobId, pageIdx);
-                          }
-                        }}
-                        onCopyText={(label) => showFeedback(label)}
-                      />
-                    </div>
-                  </Suspense>
-                ) : canRenderNativeBinary && previewEngine === "native" && composed ? (
+                {canRenderNativeBinary && previewEngine === "native" && composed ? (
                   <Suspense
                     fallback={
                       <div className="flex h-64 items-center justify-center gap-2 text-[13.5px] text-ink-muted">

@@ -58,9 +58,6 @@ import {
 const PdfPreview = lazy(() =>
   import("@/components/preview/PdfPreview").then((m) => ({ default: m.PdfPreview }))
 );
-const PdfOverlayPreview = lazy(() =>
-  import("@/components/preview/PdfOverlayPreview").then((m) => ({ default: m.PdfOverlayPreview }))
-);
 
 const MOBILE_LAYOUTS: { id: LayoutMode; label: string; desc: string }[] = [
   { id: "top_bottom", label: "上下逐段对照", desc: "竖屏逐段精读，手机阅读最佳体验" },
@@ -138,14 +135,10 @@ export function MobileDocumentTab({
   const isStreaming = Boolean(!artifact && streamingArtifact);
   const isFullScreenReader = Boolean(activeArtifact) || previewOriginalPdf;
   const canRenderNativePdf =
-    Boolean(activeArtifact) &&
-    activeArtifact?.meta.format === "pdf" &&
+    Boolean(artifact) &&
+    artifact?.meta.format === "pdf" &&
     isTauriRuntime() &&
-    !activeArtifact.jobId.startsWith("demo-");
-  const usesDecoupledOverlay =
-    canRenderNativePdf &&
-    !activeArtifact?.translatedMonoPath &&
-    Boolean(activeArtifact?.segments.some((s) => Array.isArray(s.bbox) && s.bbox.length === 4));
+    !artifact.jobId.startsWith("demo-");
 
   // Back-stack integration: Reader/Confirm exits to Document Home; Reader Sheet & Original Preview close first (LIFO).
   useMobileBackHandler(Boolean(activeArtifact || displayMeta), () => {
@@ -217,28 +210,19 @@ export function MobileDocumentTab({
     };
   }, [reopenRequest]);
 
-  // Auto-open decoupled PDF reader immediately when `doc:parsed` arrives (O(1) TTFR!)
+  // Auto-open live streaming text reader immediately when `doc:parsed` arrives (O(1) TTFR),
+  // then seamlessly promote to native content-stream-rewritten vector PDF once completed!
   useEffect(() => {
     if (!streamingArtifact) return;
     setSelectedMeta(streamingArtifact.meta);
     setPreviewOriginalPdf(false);
-    if (
-      streamingArtifact.meta.format === "pdf" &&
-      isTauriRuntime() &&
-      !streamingArtifact.jobId.startsWith("demo-")
-    ) {
-      setReaderView("pdf");
-      setLayoutMode("translated_only");
-    } else {
-      setReaderView("spread");
-      setLayoutMode("top_bottom");
-    }
+    setReaderView("spread");
+    setLayoutMode("top_bottom");
   }, [streamingArtifact?.jobId]);
 
-  // Only invoke Rust composePreview when falling back to non-overlay legacy PDF rendering.
-  // Decoupled Dual-Layer overlay renders all 4 layouts in <1ms without re-encoding PDF!
+  // Compose native content-stream-rewritten vector PDF (zero white boxes, cached on disk per layout/order).
   useEffect(() => {
-    if (!artifact || !canRenderNativePdf || usesDecoupledOverlay) {
+    if (!artifact || !canRenderNativePdf) {
       setComposed(null);
       return;
     }
@@ -262,7 +246,7 @@ export function MobileDocumentTab({
     return () => {
       cancelled = true;
     };
-  }, [artifact, canRenderNativePdf, usesDecoupledOverlay, layoutMode, order]);
+  }, [artifact, canRenderNativePdf, layoutMode, order]);
 
   const pageToc = useMemo(() => {
     if (!activeArtifact) return [];
@@ -529,36 +513,10 @@ export function MobileDocumentTab({
 
         {showingNativePdf ? (
           <div className="min-h-0 flex-1 overflow-hidden">
-            {usesDecoupledOverlay ? (
-              <Suspense
-                fallback={
-                  <div className="flex h-full items-center justify-center gap-2 text-sm text-[var(--m3-on-surface-variant)]">
-                    <Loader2 className="h-4 w-4 animate-spin text-[var(--m3-primary)]" />
-                    正在加载双层 PDF 引擎...
-                  </div>
-                }
-              >
-                <PdfOverlayPreview
-                  artifact={activeArtifact}
-                  layoutMode={layoutMode}
-                  order={order}
-                  streaming={isStreaming}
-                  streamingPercent={focusedJob?.progress.percent}
-                  compact
-                  jumpToPage={jumpToPage}
-                  onPageCountChange={setPdfPageCount}
-                  onVisiblePageChange={(pageIdx) => {
-                    if (isStreaming) {
-                      void prioritizeDocumentPage(activeArtifact.jobId, pageIdx);
-                    }
-                  }}
-                  onCopyText={(msg) => onToast(msg)}
-                />
-              </Suspense>
-            ) : composing && !composed ? (
+            {composing && !composed ? (
               <div className="flex h-full items-center justify-center gap-2 text-sm text-[var(--m3-on-surface-variant)]">
                 <Loader2 className="h-4 w-4 animate-spin text-[var(--m3-primary)]" />
-                正在合成原版 PDF 排版...
+                正在合成原版矢量 PDF...
               </div>
             ) : composed ? (
               <Suspense
@@ -715,6 +673,9 @@ export function MobileDocumentTab({
                         if (showingNativePdf) {
                           setJumpToPage({ pageIndex: p.pageIndex, seq: Date.now() });
                         } else {
+                          if (isStreaming) {
+                            void prioritizeDocumentPage(activeArtifact.jobId, p.pageIndex);
+                          }
                           const el = document.getElementById(`folio-page-${p.pageIndex}`);
                           el?.scrollIntoView({ behavior: "smooth", block: "start" });
                         }
