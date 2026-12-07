@@ -27,7 +27,7 @@ use crate::{
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
-    tauri::Builder::default()
+    let builder = tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_fs::init())
         .plugin(tauri_plugin_opener::init())
@@ -55,32 +55,29 @@ pub fn run() {
             }
 
             Ok(())
-        })
-        .on_menu_event(|app, event| {
-            #[cfg(target_os = "macos")]
-            {
-                let id = event.id().as_ref();
-                if matches!(
-                    id,
-                    "settings"
-                        | "new-doc"
-                        | "open-doc"
-                        | "quick-text"
-                        | "toggle-sidebar"
-                        | "command-palette"
-                        | "zoom-in"
-                        | "zoom-out"
-                        | "zoom-reset"
-                        | "guide"
-                ) {
-                    let _ = app.emit("macos:menu", id);
-                }
-            }
-            #[cfg(not(target_os = "macos"))]
-            {
-                let _ = (app, event);
-            }
-        })
+        });
+
+    #[cfg(target_os = "macos")]
+    let builder = builder.on_menu_event(|app, event| {
+        let id = event.id().as_ref();
+        if matches!(
+            id,
+            "settings"
+                | "new-doc"
+                | "open-doc"
+                | "quick-text"
+                | "toggle-sidebar"
+                | "command-palette"
+                | "zoom-in"
+                | "zoom-out"
+                | "zoom-reset"
+                | "guide"
+        ) {
+            let _ = app.emit("macos:menu", id);
+        }
+    });
+
+    builder
         .invoke_handler(tauri::generate_handler![
             commands::get_app_config,
             commands::save_app_config,
