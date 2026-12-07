@@ -62,6 +62,7 @@ export interface AppConfig {
   rateLimit: RateLimitConfig;
   enableCache: boolean;
   babeldocPath?: string;
+  localLlmDir?: string;
   chatgptOAuth: OAuthSessionInfo;
 }
 
@@ -231,9 +232,81 @@ export interface LocalLlmStatus {
 }
 
 export interface LocalLlmProgressEvent {
-  stage: "engine" | "model" | "starting" | "ready" | "error";
+  stage: "engine" | "model" | "starting" | "ready" | "cancelled" | "error";
   percent: number;
   downloadedBytes: number;
   totalBytes: number;
   message: string;
+}
+
+export interface StorageLocationOption {
+  id: string;
+  label: string;
+  path: string;
+  freeBytes: number;
+  totalBytes: number;
+  active: boolean;
+}
+
+export interface ModelRecommendationCandidate {
+  id: LocalLlmPresetId;
+  label: string;
+  sizeBytes: number;
+  cached: boolean;
+  recommended: boolean;
+  fitsRam: boolean;
+  fitsDisk: boolean;
+  note: string;
+}
+
+export interface DeviceProfile {
+  platform: "windows" | "macos" | "android" | "ios" | "linux";
+  arch: string;
+  cpuCores: number;
+  totalRamBytes: number;
+  availableRamBytes: number;
+  nativeEngine: boolean;
+  armDotprod: boolean;
+  armI8mm: boolean;
+  targetDir: string;
+  diskFreeBytes: number;
+  diskTotalBytes: number;
+  bestPreset: LocalLlmPresetId;
+  recommendationReason: string;
+  diskSufficient: boolean;
+  candidates: ModelRecommendationCandidate[];
+  storageLocations: StorageLocationOption[];
+}
+
+export interface StorageItem {
+  id: string;
+  kind: "preset" | "part" | "custom" | "engine" | "doc_cache" | "sqlite_db";
+  name: string;
+  sizeBytes: number;
+  path: string;
+  running: boolean;
+  deletable: boolean;
+}
+
+export interface StorageOverview {
+  modelDirPath: string;
+  modelDirFreeBytes: number;
+  modelDirTotalBytes: number;
+  appDataPath: string;
+  appDataFreeBytes: number;
+  appDataTotalBytes: number;
+  modelsBytes: number;
+  partsBytes: number;
+  enginesBytes: number;
+  docCacheBytes: number;
+  sqliteDbBytes: number;
+  totalFolioBytes: number;
+  items: StorageItem[];
+}
+
+export interface DeleteLocalLlmResult {
+  status: LocalLlmStatus;
+  overview: StorageOverview;
+  fallbackToFree: boolean;
+  freedBytes: number;
 }

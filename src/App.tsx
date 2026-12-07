@@ -22,14 +22,20 @@ import type {
   DocumentMeta,
   DocumentTranslateRequest,
   JobProgressEvent,
+  LocalLlmPresetId,
+  LocalLlmProgressEvent,
   TextTranslateResponse,
 } from "@/types/ipc";
 import {
   cancelDocumentTranslation,
+  cancelLocalLlmDownload,
+  deployLocalLlm,
   getAppConfig,
   isMobileRuntime,
+  saveAppConfig,
   startDocumentTranslation,
   subscribeDocumentEvents,
+  subscribeLocalLlmEvents,
 } from "@/lib/ipc";
 import type { ActiveDocumentJob } from "@/lib/jobs";
 import {
@@ -134,6 +140,14 @@ export function App() {
     title: string;
     artifact: BilingualDocumentArtifact;
   } | null>(null);
+  const [bgModelDownload, setBgModelDownload] = useState<{
+    presetId: LocalLlmPresetId;
+    progress: LocalLlmProgressEvent;
+  } | null>(null);
+  const [bgModelReady, setBgModelReady] = useState<{
+    modelId: string;
+    baseUrl: string;
+  } | null>(null);
   const [reopenDocRequest, setReopenDocRequest] = useState<{
     entry: DocumentHistoryEntry;
     seq: number;
@@ -234,6 +248,49 @@ export function App() {
 
   useEffect(() => {
     void getAppConfig().then(setConfig);
+  }, []);
+
+  useEffect(() => {
+    let unlisten: (() => void) | undefined;
+    void subscribeLocalLlmEvents((ev) => {
+      if (ev.stage === "ready" || ev.stage === "error" || ev.stage === "cancelled") {
+        setBgModelDownload(null);
+      } else {
+        setBgModelDownload((prev) =>
+          prev ? { ...prev, progress: ev } : null
+        );
+      }
+    }).then((fn) => {
+      unlisten = fn;
+    });
+    return () => unlisten?.();
+  }, []);
+
+  const handleStartBackgroundModelDownload = useCallback((presetId: LocalLlmPresetId) => {
+    setBgModelReady(null);
+    setBgModelDownload({
+      presetId,
+      progress: {
+        stage: "model",
+        percent: 1,
+        downloadedBytes: 0,
+        totalBytes: 0,
+        message: `正在后台准备下载 ${presetId}...`,
+      },
+    });
+    void deployLocalLlm(presetId)
+      .then((status) => {
+        setBgModelDownload(null);
+        if (status.running && status.baseUrl) {
+          setBgModelReady({
+            modelId: status.activeModelId ?? presetId,
+            baseUrl: status.baseUrl,
+          });
+        }
+      })
+      .catch(() => {
+        setBgModelDownload(null);
+      });
   }, []);
 
   const handleThemeChange = useCallback(
@@ -1145,12 +1202,89 @@ export function App() {
         onSelectHistory={handleSelectHistory}
       />
 
+      {/* Background Local LLM Download Compact Pill */}
+      {bgModelDownload && (
+        <div className="motion-toast acrylic-modal fixed right-5 bottom-5 z-50 flex w-[300px] flex-col gap-1.5 rounded-2xl border border-lapis-rule px-3.5 py-2.5 shadow-xl">
+          <div className="flex items-center justify-between gap-2 text-[12px]">
+            <span className="inline-flex min-w-0 items-center gap-1.5 font-semibold text-ink">
+              <Loader2 className="h-3.5 w-3.5 shrink-0 animate-spin text-lapis" />
+              <span className="truncate">{bgModelDownload.progress.message}</span>
+            </span>
+            <span className="shrink-0 font-bold text-lapis tabular-nums">
+              {Math.round(bgModelDownload.progress.percent)}%
+            </span>
+          </div>
+          <div className="h-1.5 w-full overflow-hidden rounded-full bg-linen">
+            <div
+              className="motion-shimmer h-full rounded-full bg-lapis transition-[width] duration-200"
+              style={{ width: `${Math.max(4, Math.min(100, bgModelDownload.progress.percent))}%` }}
+            />
+          </div>
+          <div className="flex items-center justify-between text-[11px] text-ink-muted">
+            <span>后台下载中，可先用免费 AI</span>
+            <button
+              type="button"
+              onClick={() => void cancelLocalLlmDownload(true)}
+              className="font-semibold text-vermilion hover:underline cursor-pointer"
+            >
+              取消
+            </button>
+          </div>
+        </div>
+      )}
+
+      {/* Background Local Model Ready Toast */}
+      {bgModelReady && !bgModelDownload && (
+        <div className="motion-toast acrylic-modal fixed right-5 bottom-5 z-50 flex items-center gap-3 rounded-2xl border border-verdigris-rule px-4 py-3 shadow-xl">
+          <CheckCircle2 className="h-5 w-5 shrink-0 text-verdigris" strokeWidth={2} />
+          <div className="min-w-0">
+            <div className="text-[13px] font-semibold text-ink">
+              本地模型 {bgModelReady.modelId} 已就绪
+            </div>
+            <div className="text-[11.5px] text-ink-muted">
+              点击即可切换为纯本地离线翻译
+            </div>
+          </div>
+          <button
+            type="button"
+            onClick={() => {
+              if (!config) return;
+              const next: AppConfig = {
+                ...config,
+                activeProvider: "local_openai",
+                credentials: {
+                  ...config.credentials,
+                  localBaseUrl: bgModelReady.baseUrl,
+                  localModel: bgModelReady.modelId,
+                },
+              };
+              void saveAppConfig(next).then((saved) => {
+                setConfig(saved);
+                setBgModelReady(null);
+              });
+            }}
+            className="shrink-0 rounded-lg bg-lapis px-2.5 py-1 text-[12px] font-semibold text-white hover:bg-lapis-hover cursor-pointer"
+          >
+            立即切换
+          </button>
+          <button
+            type="button"
+            onClick={() => setBgModelReady(null)}
+            aria-label="关闭提示"
+            className="rounded-md p-1 text-ink-muted hover:text-ink cursor-pointer"
+          >
+            <X className="h-3.5 w-3.5" />
+          </button>
+        </div>
+      )}
+
       <OnboardingModal
         open={onboardingOpen}
         onClose={() => setOnboardingOpen(false)}
         theme={theme}
         onSelectTheme={handleThemeChange}
         onOpenSettings={() => setSettingsOpen(true)}
+        onStartBackgroundModelDownload={handleStartBackgroundModelDownload}
       />
 
       {bgToast && (

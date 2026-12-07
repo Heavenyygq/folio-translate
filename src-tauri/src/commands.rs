@@ -60,6 +60,8 @@ struct AppConfigPayload {
     enable_cache: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
     babeldoc_path: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    local_llm_dir: Option<String>,
     #[serde(default, rename = "chatgptOAuth", alias = "chatgptOauth")]
     chatgpt_oauth: OAuthSessionInfo,
 }

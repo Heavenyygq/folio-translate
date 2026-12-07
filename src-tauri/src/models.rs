@@ -207,6 +207,8 @@ pub struct AppConfig {
     pub enable_cache: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub babeldoc_path: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub local_llm_dir: Option<String>,
     pub chatgpt_oauth: OAuthSessionInfo,
 }
 
@@ -220,6 +222,7 @@ impl Default for AppConfig {
             rate_limit: RateLimitConfig::default(),
             enable_cache: true,
             babeldoc_path: None,
+            local_llm_dir: None,
             chatgpt_oauth: OAuthSessionInfo::default(),
         }
     }

@@ -7,34 +7,45 @@ import {
   Eye,
   EyeOff,
   FolderOpen,
+  HardDrive,
   Loader2,
   LogIn,
   LogOut,
   Palette,
   Play,
+  Sparkles,
   Square,
   Trash2,
   Wifi,
+  X,
 } from "lucide-react";
 import type {
   AppConfig,
   CacheStats,
+  DeviceProfile,
   LocalLlmPresetId,
   LocalLlmProgressEvent,
   LocalLlmStatus,
   ProviderHealth,
   ProviderKind,
+  StorageOverview,
 } from "@/types/ipc";
 import {
+  cancelLocalLlmDownload,
+  clearDocTempCache,
   clearTranslationCache,
+  deleteLocalLlmItem,
   deleteLocalLlmModel,
   deployCustomLocalLlm,
   deployLocalLlm,
+  detectDeviceProfile,
   disconnectChatgptOAuth,
   getCacheStats,
   getLocalLlmStatus,
+  getStorageOverview,
   pickLocalGgufFile,
   saveAppConfig,
+  setLocalLlmDir,
   startChatgptOAuth,
   stopLocalLlm,
   subscribeLocalLlmEvents,
@@ -126,6 +137,7 @@ export function MobileSettingsTab({
   onThemeChange,
   appearance,
   onAppearanceChange,
+  onOpenOnboarding,
   onToast,
 }: {
   config: AppConfig;
@@ -134,6 +146,7 @@ export function MobileSettingsTab({
   onThemeChange: (next: AppTheme) => void;
   appearance: AppearanceSettings;
   onAppearanceChange: (next: AppearanceSettings) => void;
+  onOpenOnboarding?: () => void;
   onToast: (msg: string) => void;
 }) {
   const [draft, setDraft] = useState<AppConfig>(config);
@@ -151,6 +164,9 @@ export function MobileSettingsTab({
   const [localProgress, setLocalProgress] = useState<LocalLlmProgressEvent | null>(null);
   const [localBusy, setLocalBusy] = useState(false);
   const [localError, setLocalError] = useState<string | null>(null);
+  const [deviceProfile, setDeviceProfile] = useState<DeviceProfile | null>(null);
+  const [storageOverview, setStorageOverview] = useState<StorageOverview | null>(null);
+  const [storageBusy, setStorageBusy] = useState(false);
 
   useEffect(() => {
     setDraft(config);
@@ -158,6 +174,8 @@ export function MobileSettingsTab({
 
   useEffect(() => {
     void getCacheStats().then(setCacheStats).catch(() => {});
+    void getStorageOverview().then(setStorageOverview).catch(() => {});
+    void detectDeviceProfile().then(setDeviceProfile).catch(() => {});
     void getLocalLlmStatus()
       .then((st) => {
         setLocalStatus(st);
@@ -237,11 +255,66 @@ export function MobileSettingsTab({
     try {
       const st = await deleteLocalLlmModel(preset);
       setLocalStatus(st);
+      void getStorageOverview().then(setStorageOverview).catch(() => {});
+      void detectDeviceProfile().then(setDeviceProfile).catch(() => {});
       onToast("已删除缓存模型并释放空间");
     } catch (err) {
       setLocalError(err instanceof Error ? err.message : String(err));
     } finally {
       setLocalBusy(false);
+    }
+  }
+
+  async function handleSwitchMobileStoragePath(path: string) {
+    setStorageBusy(true);
+    setLocalError(null);
+    try {
+      const updated = await setLocalLlmDir(path, false);
+      setDeviceProfile(updated);
+      const [st, ov] = await Promise.all([getLocalLlmStatus(), getStorageOverview()]);
+      setLocalStatus(st);
+      setStorageOverview(ov);
+      onToast("已切换模型保存目录");
+    } catch (err) {
+      setLocalError(err instanceof Error ? err.message : String(err));
+    } finally {
+      setStorageBusy(false);
+    }
+  }
+
+  async function handleDeleteMobileStorageItem(
+    kind: "preset" | "part" | "custom" | "all",
+    id?: string
+  ) {
+    setStorageBusy(true);
+    try {
+      const res = await deleteLocalLlmItem(kind, id);
+      setLocalStatus(res.status);
+      setStorageOverview(res.overview);
+      void detectDeviceProfile().then(setDeviceProfile).catch(() => {});
+      if (res.fallbackToFree) {
+        const next: AppConfig = { ...draft, activeProvider: "free_builtin" };
+        setDraft(next);
+        onConfigSaved(next);
+        onToast("已删除运行中模型并切回免费 AI");
+      } else {
+        onToast(`已释放 ${formatBytes(res.freedBytes)}`);
+      }
+    } catch (err) {
+      onToast(err instanceof Error ? err.message : String(err));
+    } finally {
+      setStorageBusy(false);
+    }
+  }
+
+  async function handleClearMobileDocTemp() {
+    setStorageBusy(true);
+    try {
+      const ov = await clearDocTempCache();
+      setStorageOverview(ov);
+      onToast("文档临时缓存已清理");
+    } finally {
+      setStorageBusy(false);
     }
   }
 
@@ -363,19 +436,31 @@ export function MobileSettingsTab({
     <div className="flex h-full flex-col bg-[var(--m3-surface)]">
       {/* M3 Top App Bar (64dp + safe inset) */}
       <header className="m3-safe-top shrink-0 bg-[var(--m3-surface)]">
-        <div className="flex h-16 items-center justify-between px-4">
+        <div className="flex h-16 items-center justify-between gap-2 px-4">
           <span className="m3-editorial-title text-[1.4rem] leading-7 font-semibold text-[var(--m3-on-surface)]">
             设置
           </span>
-          <button
-            type="button"
-            disabled={saving}
-            onClick={() => void handleSave()}
-            className="inline-flex h-10 items-center gap-1.5 rounded-full bg-[var(--m3-primary)] px-4 text-[13.5px] font-medium text-[var(--m3-on-primary)] active:opacity-90 cursor-pointer"
-          >
-            {saving ? <Loader2 className="h-4 w-4 animate-spin" /> : <Check className="h-4 w-4" />}
-            保存
-          </button>
+          <div className="flex items-center gap-2">
+            {onOpenOnboarding && (
+              <button
+                type="button"
+                onClick={onOpenOnboarding}
+                className="m3-press inline-flex h-9 items-center gap-1 rounded-full bg-[var(--m3-secondary-container)] px-3 text-[0.76rem] font-medium text-[var(--m3-on-secondary-container)] cursor-pointer"
+              >
+                <Sparkles className="h-3.5 w-3.5" />
+                体检引导
+              </button>
+            )}
+            <button
+              type="button"
+              disabled={saving}
+              onClick={() => void handleSave()}
+              className="m3-press inline-flex h-9 items-center gap-1.5 rounded-full bg-[var(--m3-primary)] px-4 text-[0.82rem] font-medium text-[var(--m3-on-primary)] active:opacity-90 cursor-pointer"
+            >
+              {saving ? <Loader2 className="h-4 w-4 animate-spin" /> : <Check className="h-4 w-4" />}
+              保存
+            </button>
+          </div>
         </div>
       </header>
 
@@ -570,7 +655,17 @@ export function MobileSettingsTab({
                         ? "立即启动"
                         : "下载并启动"}
                 </button>
-                {localStatus?.running && (
+                {localBusy && (
+                  <button
+                    type="button"
+                    onClick={() => void cancelLocalLlmDownload(true)}
+                    className="m3-press inline-flex min-h-[44px] items-center justify-center gap-1 rounded-full bg-[var(--m3-error-container)] px-3.5 text-[0.78rem] font-medium text-[var(--m3-on-error-container)] cursor-pointer"
+                  >
+                    <X className="h-3.5 w-3.5" />
+                    取消
+                  </button>
+                )}
+                {localStatus?.running && !localBusy && (
                   <button
                     type="button"
                     disabled={localBusy}
@@ -582,6 +677,35 @@ export function MobileSettingsTab({
                   </button>
                 )}
               </div>
+
+              {deviceProfile && deviceProfile.storageLocations.length > 1 && (
+                <div className="rounded-xl bg-[var(--m3-surface-container-low)] p-2.5">
+                  <div className="mb-1.5 text-[0.72rem] font-medium text-[var(--m3-on-surface-variant)]">
+                    模型保存位置
+                  </div>
+                  <div className="grid grid-cols-2 gap-1.5">
+                    {deviceProfile.storageLocations.map((loc) => (
+                      <button
+                        key={loc.id}
+                        type="button"
+                        disabled={storageBusy || localBusy}
+                        onClick={() => void handleSwitchMobileStoragePath(loc.path)}
+                        className={cn(
+                          "rounded-xl px-2.5 py-2 text-left text-[0.72rem] cursor-pointer",
+                          loc.active
+                            ? "bg-[var(--m3-secondary-container)] font-semibold text-[var(--m3-on-secondary-container)]"
+                            : "bg-[var(--m3-surface-container-lowest)] text-[var(--m3-on-surface-variant)]"
+                        )}
+                      >
+                        <div className="truncate">{loc.label}</div>
+                        <div className="mt-0.5 text-[0.68rem] opacity-75 tabular-nums">
+                          剩 {formatBytes(loc.freeBytes)}
+                        </div>
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              )}
 
               <button
                 type="button"
@@ -948,7 +1072,108 @@ export function MobileSettingsTab({
           </div>
         </section>
 
-        {/* SECTION 3: LOCAL CACHE */}
+        {/* SECTION 3: VISUAL STORAGE SPACE OVERVIEW & GRANULAR CLEANUP */}
+        {storageOverview && (
+          <section className="space-y-3 rounded-[24px] bg-[var(--m3-surface-container-low)] p-4">
+            <div className="flex items-center justify-between gap-2">
+              <div className="flex items-center gap-2 text-[0.95rem] font-medium text-[var(--m3-on-surface)]">
+                <HardDrive className="h-4.5 w-4.5 text-[var(--m3-primary)]" />
+                存储空间占用
+              </div>
+              <span className="text-[0.74rem] font-semibold text-[var(--m3-on-surface-variant)] tabular-nums">
+                已占 {formatBytes(storageOverview.totalFolioBytes)} · 剩{" "}
+                {formatBytes(storageOverview.modelDirFreeBytes)}
+              </span>
+            </div>
+
+            {(() => {
+              const tot = Math.max(1, storageOverview.totalFolioBytes);
+              const segs = [
+                { label: "模型", bytes: storageOverview.modelsBytes, color: "bg-[var(--m3-primary)]" },
+                { label: "分片", bytes: storageOverview.partsBytes, color: "bg-[#d97706]" },
+                { label: "文档缓存", bytes: storageOverview.docCacheBytes, color: "bg-[var(--m3-vermilion)]" },
+                { label: "译文库", bytes: storageOverview.sqliteDbBytes, color: "bg-[#1a664b]" },
+              ];
+              return (
+                <div className="space-y-2">
+                  <div className="flex h-2.5 w-full overflow-hidden rounded-full bg-[var(--m3-surface-container-highest)]">
+                    {segs
+                      .filter((s) => s.bytes > 0)
+                      .map((s) => (
+                        <div
+                          key={s.label}
+                          className={cn("h-full", s.color)}
+                          style={{ width: `${Math.max(3, (s.bytes / tot) * 100)}%` }}
+                        />
+                      ))}
+                  </div>
+                  <div className="flex flex-wrap gap-x-3 gap-y-1 text-[0.7rem] text-[var(--m3-on-surface-variant)] tabular-nums">
+                    {segs.map((s) => (
+                      <span key={s.label} className="inline-flex items-center gap-1">
+                        <span className={cn("h-2 w-2 rounded-full", s.color)} />
+                        {s.label} {formatBytes(s.bytes)}
+                      </span>
+                    ))}
+                  </div>
+                </div>
+              );
+            })()}
+
+            {storageOverview.items.length > 0 && (
+              <div className="divide-y divide-[var(--m3-outline-variant)]/40 overflow-hidden rounded-2xl bg-[var(--m3-surface-container-lowest)]">
+                {storageOverview.items.map((item) => (
+                  <div
+                    key={`${item.kind}-${item.id}`}
+                    className="flex items-center justify-between gap-2 px-3 py-2.5"
+                  >
+                    <div className="min-w-0 flex-1">
+                      <div className="flex items-center gap-1.5">
+                        <span className="truncate text-[0.8rem] font-medium text-[var(--m3-on-surface)]">
+                          {item.name}
+                        </span>
+                        {item.running && (
+                          <span className="shrink-0 rounded-full bg-[var(--m3-tertiary-container)] px-1.5 py-0.5 text-[10px] font-semibold text-[var(--m3-on-tertiary-container)]">
+                            运行中
+                          </span>
+                        )}
+                      </div>
+                      <div className="text-[0.7rem] text-[var(--m3-on-surface-variant)] tabular-nums">
+                        {formatBytes(item.sizeBytes)}
+                      </div>
+                    </div>
+                    {item.deletable && (
+                      <button
+                        type="button"
+                        disabled={storageBusy}
+                        onClick={() => {
+                          if (item.kind === "doc_cache") {
+                            void handleClearMobileDocTemp();
+                          } else if (item.kind === "sqlite_db") {
+                            void handleClearCache().then(() =>
+                              getStorageOverview().then(setStorageOverview)
+                            );
+                          } else if (
+                            item.kind === "preset" ||
+                            item.kind === "part" ||
+                            item.kind === "custom"
+                          ) {
+                            void handleDeleteMobileStorageItem(item.kind, item.id);
+                          }
+                        }}
+                        className="m3-press inline-flex h-8 shrink-0 items-center gap-1 rounded-full bg-[var(--m3-error-container)] px-3 text-[0.74rem] font-medium text-[var(--m3-on-error-container)] cursor-pointer disabled:opacity-50"
+                      >
+                        <Trash2 className="h-3 w-3" />
+                        删除
+                      </button>
+                    )}
+                  </div>
+                ))}
+              </div>
+            )}
+          </section>
+        )}
+
+        {/* SECTION 4: LOCAL CACHE */}
         <section className="rounded-[24px] bg-[var(--m3-surface-container-low)] p-4">
           <div className="flex items-center justify-between gap-3">
             <div className="flex items-center gap-3">

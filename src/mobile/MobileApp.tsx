@@ -1,18 +1,24 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { Clock, FileText, Languages, Settings } from "lucide-react";
+import { CheckCircle2, Clock, FileText, Languages, Loader2, Settings, X } from "lucide-react";
 import type {
   AppConfig,
   BilingualDocumentArtifact,
   DocumentMeta,
   DocumentTranslateRequest,
   JobProgressEvent,
+  LocalLlmPresetId,
+  LocalLlmProgressEvent,
   TextTranslateResponse,
 } from "@/types/ipc";
 import {
   cancelDocumentTranslation,
+  cancelLocalLlmDownload,
+  deployLocalLlm,
   getAppConfig,
+  saveAppConfig,
   startDocumentTranslation,
   subscribeDocumentEvents,
+  subscribeLocalLlmEvents,
 } from "@/lib/ipc";
 import type { ActiveDocumentJob } from "@/lib/jobs";
 import {
@@ -41,6 +47,8 @@ import { MobileTranslateTab } from "@/mobile/MobileTranslateTab";
 import { MobileDocumentTab } from "@/mobile/MobileDocumentTab";
 import { MobileHistoryTab } from "@/mobile/MobileHistoryTab";
 import { MobileSettingsTab } from "@/mobile/MobileSettingsTab";
+import { MobileOnboardingSheet } from "@/mobile/MobileOnboardingSheet";
+import { hasSeenOnboarding } from "@/components/OnboardingModal";
 
 type MobileTab = "documents" | "translate" | "history" | "settings";
 
@@ -84,6 +92,15 @@ export function MobileApp() {
     seq: number;
   } | null>(null);
   const [toast, setToast] = useState<string | null>(null);
+  const [onboardingOpen, setOnboardingOpen] = useState<boolean>(() => !hasSeenOnboarding());
+  const [bgModelDownload, setBgModelDownload] = useState<{
+    presetId: LocalLlmPresetId;
+    progress: LocalLlmProgressEvent;
+  } | null>(null);
+  const [bgModelReady, setBgModelReady] = useState<{
+    modelId: string;
+    baseUrl: string;
+  } | null>(null);
 
   const toastTimerRef = useRef<number | null>(null);
   const pendingProgressRef = useRef<Map<string, JobProgressEvent>>(new Map());
@@ -150,6 +167,51 @@ export function MobileApp() {
   useEffect(() => {
     void getAppConfig().then(setConfig);
   }, []);
+
+  useEffect(() => {
+    let unlisten: (() => void) | undefined;
+    void subscribeLocalLlmEvents((ev) => {
+      if (ev.stage === "ready" || ev.stage === "error" || ev.stage === "cancelled") {
+        setBgModelDownload(null);
+      } else {
+        setBgModelDownload((prev) => (prev ? { ...prev, progress: ev } : null));
+      }
+    }).then((fn) => {
+      unlisten = fn;
+    });
+    return () => unlisten?.();
+  }, []);
+
+  const handleStartBgModelDownload = useCallback(
+    (presetId: LocalLlmPresetId) => {
+      setBgModelReady(null);
+      setBgModelDownload({
+        presetId,
+        progress: {
+          stage: "model",
+          percent: 2,
+          downloadedBytes: 0,
+          totalBytes: 0,
+          message: `后台下载 ${presetId}...`,
+        },
+      });
+      showToast("已转入后台下载，当前可先用免费 AI");
+      void deployLocalLlm(presetId)
+        .then((st) => {
+          setBgModelDownload(null);
+          if (st.running && st.baseUrl) {
+            setBgModelReady({
+              modelId: st.activeModelId ?? presetId,
+              baseUrl: st.baseUrl,
+            });
+          }
+        })
+        .catch(() => {
+          setBgModelDownload(null);
+        });
+    },
+    [showToast]
+  );
 
   useEffect(() => {
     applyTheme(theme);
@@ -374,6 +436,7 @@ export function MobileApp() {
             onThemeChange={handleThemeChange}
             appearance={currentAppearance}
             onAppearanceChange={handleAppearanceChange}
+            onOpenOnboarding={() => setOnboardingOpen(true)}
             onToast={showToast}
           />
         )}
@@ -437,6 +500,90 @@ export function MobileApp() {
           </div>
         </nav>
       )}
+
+      {/* Compact Floating Background Model Download Capsule */}
+      {bgModelDownload && (
+        <div className="m3-enter fixed right-4 bottom-24 left-4 z-40 mx-auto flex max-w-md flex-col gap-1.5 rounded-2xl border border-[var(--m3-outline-variant)] bg-[var(--m3-surface-container-lowest)] px-3.5 py-2.5 shadow-lg">
+          <div className="flex items-center justify-between gap-2 text-[0.76rem]">
+            <span className="inline-flex min-w-0 items-center gap-1.5 font-medium text-[var(--m3-on-surface)]">
+              <Loader2 className="h-3.5 w-3.5 shrink-0 animate-spin text-[var(--m3-primary)]" />
+              <span className="truncate">{bgModelDownload.progress.message}</span>
+            </span>
+            <span className="shrink-0 font-semibold text-[var(--m3-primary)] tabular-nums">
+              {Math.round(bgModelDownload.progress.percent)}%
+            </span>
+          </div>
+          <div className="h-1.5 w-full overflow-hidden rounded-full bg-[var(--m3-surface-container-highest)]">
+            <div
+              className="h-full rounded-full bg-[var(--m3-primary)] transition-[width] duration-200"
+              style={{ width: `${Math.max(4, Math.min(100, bgModelDownload.progress.percent))}%` }}
+            />
+          </div>
+          <div className="flex items-center justify-between text-[0.7rem] text-[var(--m3-on-surface-variant)]">
+            <span>后台下载中，不影响免费 AI 翻译</span>
+            <button
+              type="button"
+              onClick={() => void cancelLocalLlmDownload(true)}
+              className="font-semibold text-[var(--m3-vermilion)] cursor-pointer"
+            >
+              取消
+            </button>
+          </div>
+        </div>
+      )}
+
+      {/* Background Model Ready Banner */}
+      {bgModelReady && !bgModelDownload && (
+        <div className="m3-enter fixed right-4 bottom-24 left-4 z-40 mx-auto flex max-w-md items-center gap-2.5 rounded-2xl border border-[var(--m3-outline-variant)] bg-[var(--m3-surface-container-lowest)] px-3.5 py-2.5 shadow-lg">
+          <CheckCircle2 className="h-5 w-5 shrink-0 text-[var(--m3-primary)]" />
+          <div className="min-w-0 flex-1">
+            <div className="truncate text-[0.8rem] font-semibold text-[var(--m3-on-surface)]">
+              {bgModelReady.modelId} 已就绪
+            </div>
+            <div className="text-[0.7rem] text-[var(--m3-on-surface-variant)]">
+              点击切换本地离线翻译
+            </div>
+          </div>
+          <button
+            type="button"
+            onClick={() => {
+              const next: AppConfig = {
+                ...config,
+                activeProvider: "local_openai",
+                credentials: {
+                  ...config.credentials,
+                  localBaseUrl: bgModelReady.baseUrl,
+                  localModel: bgModelReady.modelId,
+                },
+              };
+              void saveAppConfig(next).then((saved) => {
+                setConfig(saved);
+                setBgModelReady(null);
+                showToast("已切换为手机本地离线模型");
+              });
+            }}
+            className="shrink-0 rounded-full bg-[var(--m3-primary)] px-3 py-1.5 text-[0.74rem] font-semibold text-[var(--m3-on-primary)] cursor-pointer"
+          >
+            立即切换
+          </button>
+          <button
+            type="button"
+            onClick={() => setBgModelReady(null)}
+            aria-label="关闭"
+            className="flex h-7 w-7 items-center justify-center rounded-full text-[var(--m3-on-surface-variant)] cursor-pointer"
+          >
+            <X className="h-3.5 w-3.5" />
+          </button>
+        </div>
+      )}
+
+      <MobileOnboardingSheet
+        open={onboardingOpen}
+        onClose={() => setOnboardingOpen(false)}
+        theme={theme}
+        onThemeChange={handleThemeChange}
+        onStartBackgroundDownload={handleStartBgModelDownload}
+      />
 
       {/* Quiet Editorial M3 Snackbar */}
       {toast && (

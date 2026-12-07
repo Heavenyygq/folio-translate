@@ -1,10 +1,14 @@
 use std::{
+    collections::HashSet,
     fs,
     io::{self, Read},
     net::TcpListener,
     path::{Path, PathBuf},
     process::{Child, Command, Stdio},
-    sync::Mutex,
+    sync::{
+        atomic::{AtomicBool, Ordering},
+        Arc, Mutex,
+    },
     time::{Duration, Instant},
 };
 
@@ -16,8 +20,15 @@ use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use tauri::{AppHandle, Emitter, State};
 use tokio::io::AsyncWriteExt;
+use tokio_util::sync::CancellationToken;
 
-use crate::commands::AppState;
+use crate::{
+    commands::AppState,
+    engines::device_storage::{
+        self, DeviceProfile, StorageOverview,
+    },
+    models::ProviderKind,
+};
 
 const PREFERRED_PORT: u16 = 18434;
 const IS_MOBILE: bool = cfg!(any(target_os = "android", target_os = "ios"));
@@ -82,7 +93,7 @@ pub enum LocalLlmPresetId {
     Qwen3_17b,
 }
 
-const PRESETS: [LocalLlmPresetId; 7] = [
+pub(crate) const PRESETS: [LocalLlmPresetId; 7] = [
     LocalLlmPresetId::Qwen4_9b,
     LocalLlmPresetId::Qwen4_35bLite,
     LocalLlmPresetId::Qwen9b,
@@ -93,7 +104,7 @@ const PRESETS: [LocalLlmPresetId; 7] = [
 ];
 
 impl LocalLlmPresetId {
-    fn id(self) -> &'static str {
+    pub(crate) fn id(self) -> &'static str {
         match self {
             Self::Qwen4_9b => "qwen4-9b",
             Self::Qwen4_35bLite => "qwen4-35b-lite",
@@ -103,6 +114,38 @@ impl LocalLlmPresetId {
             Self::Qwen3_06b => "qwen3-0.6b",
             Self::Qwen3_17b => "qwen3-1.7b",
         }
+    }
+
+    pub(crate) fn from_id(s: &str) -> Option<Self> {
+        PRESETS.into_iter().find(|p| p.id() == s)
+    }
+
+    pub(crate) fn short_name(self) -> &'static str {
+        match self {
+            Self::Qwen4_9b => "Qwen4 9B 轻量版",
+            Self::Qwen4_35bLite => "Qwen4 35B-A3B Lite",
+            Self::Qwen2b => "Qwen3.5 2B",
+            Self::Qwen4b => "Qwen3.5 4B",
+            Self::Qwen9b => "Qwen3.5 9B",
+            Self::Qwen3_06b => "Qwen3 0.6B",
+            Self::Qwen3_17b => "Qwen3 1.7B",
+        }
+    }
+
+    pub(crate) fn short_desc(self) -> &'static str {
+        match self {
+            Self::Qwen4_9b => "社区剪枝 40 层 MoE，8–16G 内存直跑",
+            Self::Qwen4_35bLite => "社区 REAP-224 单文件，激活 3B，高配精翻",
+            Self::Qwen2b => "最新轻快主力，低内存流畅",
+            Self::Qwen4b => "中文稳健主力，学术长句精准",
+            Self::Qwen9b => "满血 9B 稠密双语，多语种极稳",
+            Self::Qwen3_06b => "极速小巧，低配设备秒出",
+            Self::Qwen3_17b => "经典双语，均衡流畅",
+        }
+    }
+
+    pub(crate) fn size_bytes(self) -> u64 {
+        self.download().1
     }
 
     fn display_label(self) -> &'static str {
@@ -118,7 +161,7 @@ impl LocalLlmPresetId {
         matches!(self, Self::Qwen4_9b | Self::Qwen4_35bLite)
     }
 
-    fn file(self) -> &'static str {
+    pub(crate) fn file(self) -> &'static str {
         match self {
             Self::Qwen4_9b => "Qwen4-9B-Preview.gguf",
             Self::Qwen4_35bLite => "Qwen4-35B-A3B-UD-IQ2_XXS-REAP224-Engram-Q2_0.gguf",
@@ -263,6 +306,22 @@ fn progress(
 pub struct LocalLlm {
     operation: tokio::sync::Mutex<()>,
     process: Mutex<ProcessState>,
+    active_download: Mutex<Option<ActiveDownload>>,
+}
+
+struct ActiveDownload {
+    cancel: CancellationToken,
+    keep_part: Arc<AtomicBool>,
+    model_id: String,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DeleteLocalLlmResult {
+    status: LocalLlmStatus,
+    overview: StorageOverview,
+    fallback_to_free: bool,
+    freed_bytes: u64,
 }
 
 #[derive(Default)]
@@ -301,12 +360,21 @@ impl Drop for Server {
 
 impl LocalLlm {
     pub fn shutdown(&self) {
+        if let Some(dl) = self
+            .active_download
+            .lock()
+            .unwrap_or_else(|err| err.into_inner())
+            .as_ref()
+        {
+            dl.keep_part.store(true, Ordering::SeqCst);
+            dl.cancel.cancel();
+        }
         let mut process = self.process.lock().unwrap_or_else(|err| err.into_inner());
         process.exiting = true;
         process.server = None;
     }
 
-    fn status(&self, root: &Path) -> LocalLlmStatus {
+    fn status(&self, engine_root: &Path, model_root: &Path) -> LocalLlmStatus {
         let mut process = self.process.lock().unwrap_or_else(|err| err.into_inner());
         if process.server.as_mut().is_some_and(|server| {
             server.ready
@@ -327,7 +395,7 @@ impl LocalLlm {
         };
         let cached_presets: Vec<LocalLlmPresetId> = PRESETS
             .into_iter()
-            .filter(|preset| preset.cached(root))
+            .filter(|preset| preset.cached(model_root))
             .collect();
         let cached_models: Vec<String> = cached_presets
             .iter()
@@ -339,7 +407,7 @@ impl LocalLlm {
         let engine_ready = if IS_MOBILE {
             true
         } else {
-            engine_installed(&root.join("bin"))
+            engine_installed(&engine_root.join("bin"))
         };
         let installed = running || (engine_ready && !cached_presets.is_empty());
         LocalLlmStatus {
@@ -367,15 +435,304 @@ impl LocalLlm {
     }
 }
 
-#[tauri::command]
-pub fn get_local_llm_status(state: State<'_, AppState>) -> LocalLlmStatus {
-    state
-        .local_llm
-        .status(&state.app_data_dir.join("local-llm"))
+async fn resolve_model_root(state: &AppState) -> PathBuf {
+    let custom = state.config.read().await.config().local_llm_dir;
+    if let Some(dir) = custom.map(|s| s.trim().to_owned()).filter(|s| !s.is_empty()) {
+        return PathBuf::from(dir);
+    }
+    state.app_data_dir.join("local-llm")
 }
 
 #[tauri::command]
-pub fn stop_local_llm(state: State<'_, AppState>) -> Result<LocalLlmStatus, String> {
+pub async fn get_local_llm_status(state: State<'_, AppState>) -> Result<LocalLlmStatus, String> {
+    let engine_root = state.app_data_dir.join("local-llm");
+    let model_root = resolve_model_root(&state).await;
+    Ok(state.local_llm.status(&engine_root, &model_root))
+}
+
+#[tauri::command]
+pub async fn detect_device_profile(
+    state: State<'_, AppState>,
+    target_dir: Option<String>,
+) -> Result<DeviceProfile, String> {
+    let default_dir = state.app_data_dir.join("local-llm");
+    let current_dir = resolve_model_root(&state).await;
+    let probe_dir = target_dir
+        .map(|s| s.trim().to_owned())
+        .filter(|s| !s.is_empty())
+        .map(PathBuf::from)
+        .unwrap_or(current_dir);
+    let native_engine = if IS_MOBILE {
+        find_android_native_server().is_some()
+    } else {
+        true
+    };
+    let status = state.local_llm.status(&default_dir, &probe_dir);
+    let cached = status.cached_models;
+    tokio::task::spawn_blocking(move || {
+        device_storage::build_device_profile(IS_MOBILE, native_engine, &probe_dir, &default_dir, &cached)
+    })
+    .await
+    .map_err(|_| "硬件检测意外中断".to_owned())
+}
+
+#[tauri::command]
+pub async fn set_local_llm_dir(
+    state: State<'_, AppState>,
+    new_dir: String,
+    migrate_existing: bool,
+) -> Result<DeviceProfile, String> {
+    let trimmed = new_dir.trim();
+    if trimmed.is_empty() {
+        return Err("保存目录不能为空".into());
+    }
+    let llm = &state.local_llm;
+    let _operation = llm
+        .operation
+        .try_lock()
+        .map_err(|_| "本地大模型正在部署或下载，请先取消后再更换目录".to_owned())?;
+
+    let target = PathBuf::from(trimmed);
+    fs::create_dir_all(&target).map_err(|e| format!("无法创建或写入所选目录：{e}"))?;
+    let probe = target.join(".folio-write-test");
+    fs::write(&probe, b"ok").map_err(|e| format!("所选目录没有写入权限：{e}"))?;
+    let _ = fs::remove_file(&probe);
+
+    let old_dir = resolve_model_root(&state).await;
+    // Gracefully stop running server before changing directory so file handles are released.
+    llm.process
+        .lock()
+        .unwrap_or_else(|err| err.into_inner())
+        .server = None;
+
+    if migrate_existing && old_dir != target {
+        let old_clone = old_dir.clone();
+        let target_clone = target.clone();
+        tokio::task::spawn_blocking(move || device_storage::migrate_model_files(&old_clone, &target_clone))
+            .await
+            .map_err(|_| "迁移模型文件意外中断".to_owned())??;
+    }
+
+    let default_dir = state.app_data_dir.join("local-llm");
+    {
+        let mut store = state.config.write().await;
+        let mut next = store.config();
+        next.local_llm_dir = if target == default_dir {
+            None
+        } else {
+            Some(target.to_string_lossy().to_string())
+        };
+        store.save(next).map_err(|e| e.to_string())?;
+    }
+
+    drop(_operation);
+    detect_device_profile(state, Some(target.to_string_lossy().to_string())).await
+}
+
+#[tauri::command]
+pub async fn open_local_llm_dir(state: State<'_, AppState>) -> Result<(), String> {
+    let model_root = resolve_model_root(&state).await;
+    device_storage::open_dir_in_os(&model_root)
+}
+
+#[tauri::command]
+pub fn cancel_local_llm_download(
+    state: State<'_, AppState>,
+    keep_part: bool,
+) -> Result<bool, String> {
+    let guard = state
+        .local_llm
+        .active_download
+        .lock()
+        .unwrap_or_else(|err| err.into_inner());
+    if let Some(dl) = guard.as_ref() {
+        dl.keep_part.store(keep_part, Ordering::SeqCst);
+        dl.cancel.cancel();
+        Ok(true)
+    } else {
+        Ok(false)
+    }
+}
+
+#[tauri::command]
+pub async fn get_storage_overview(state: State<'_, AppState>) -> Result<StorageOverview, String> {
+    let app_data_dir = state.app_data_dir.clone();
+    let model_root = resolve_model_root(&state).await;
+    let running_id = state
+        .local_llm
+        .process
+        .lock()
+        .unwrap_or_else(|err| err.into_inner())
+        .server
+        .as_ref()
+        .filter(|s| s.ready)
+        .map(|s| s.model_id.clone());
+    tokio::task::spawn_blocking(move || {
+        device_storage::collect_storage_overview(&app_data_dir, &model_root, running_id.as_deref())
+    })
+    .await
+    .map_err(|_| "统计存储空间失败".to_owned())
+}
+
+#[tauri::command]
+pub async fn delete_local_llm_item(
+    state: State<'_, AppState>,
+    kind: String,
+    id: Option<String>,
+) -> Result<DeleteLocalLlmResult, String> {
+    let engine_root = state.app_data_dir.join("local-llm");
+    let model_root = resolve_model_root(&state).await;
+
+    // If this item is currently downloading, cancel and discard its .part file first.
+    {
+        let guard = state
+            .local_llm
+            .active_download
+            .lock()
+            .unwrap_or_else(|err| err.into_inner());
+        if let Some(dl) = guard.as_ref() {
+            let matches_dl = kind == "all" || id.as_deref() == Some(dl.model_id.as_str());
+            if matches_dl {
+                dl.keep_part.store(false, Ordering::SeqCst);
+                dl.cancel.cancel();
+            }
+        }
+    }
+
+    let _operation = state.local_llm.operation.lock().await;
+
+    let mut stopped_running = false;
+    {
+        let mut process = state
+            .local_llm
+            .process
+            .lock()
+            .unwrap_or_else(|err| err.into_inner());
+        let should_stop = process.server.as_ref().is_some_and(|s| {
+            kind == "all"
+                || (kind == "preset" && id.as_deref() == Some(s.model_id.as_str()))
+                || (kind == "custom"
+                    && id.as_deref().is_some_and(|fname| {
+                        let stem = Path::new(fname)
+                            .file_stem()
+                            .and_then(|st| st.to_str())
+                            .unwrap_or(fname);
+                        s.model_id == format!("custom:{stem}")
+                    }))
+        });
+        if should_stop {
+            process.server = None;
+            stopped_running = true;
+        }
+    }
+
+    let mut freed_bytes = 0u64;
+    let remove_with_size = |p: &Path, freed: &mut u64| {
+        if let Ok(meta) = fs::metadata(p) {
+            if meta.is_file() && fs::remove_file(p).is_ok() {
+                *freed = freed.saturating_add(meta.len());
+            }
+        }
+    };
+
+    match kind.as_str() {
+        "preset" => {
+            if let Some(preset) = id.as_deref().and_then(LocalLlmPresetId::from_id) {
+                remove_with_size(&model_root.join(preset.file()), &mut freed_bytes);
+            }
+        }
+        "part" => {
+            if let Some(preset) = id.as_deref().and_then(LocalLlmPresetId::from_id) {
+                remove_with_size(&model_root.join(format!("{}.part", preset.file())), &mut freed_bytes);
+            } else {
+                for preset in PRESETS {
+                    remove_with_size(&model_root.join(format!("{}.part", preset.file())), &mut freed_bytes);
+                }
+            }
+        }
+        "custom" => {
+            if let Some(file_name) = id.as_deref() {
+                // Only delete files inside managed model_root/custom/ so external desktop files are never touched.
+                let safe_name = Path::new(file_name).file_name().map(PathBuf::from);
+                if let Some(name) = safe_name {
+                    remove_with_size(&model_root.join("custom").join(name), &mut freed_bytes);
+                }
+            }
+        }
+        "all" => {
+            for preset in PRESETS {
+                remove_with_size(&model_root.join(preset.file()), &mut freed_bytes);
+                remove_with_size(&model_root.join(format!("{}.part", preset.file())), &mut freed_bytes);
+            }
+            let custom_dir = model_root.join("custom");
+            if let Ok(entries) = fs::read_dir(&custom_dir) {
+                for entry in entries.flatten() {
+                    remove_with_size(&entry.path(), &mut freed_bytes);
+                }
+            }
+        }
+        _ => return Err(format!("未知清理类型：{kind}")),
+    }
+
+    let mut fallback_to_free = false;
+    if stopped_running {
+        let mut store = state.config.write().await;
+        let mut cfg = store.config();
+        let is_local_loopback = cfg.credentials.local_base_url.contains("127.0.0.1")
+            || cfg.credentials.local_base_url.contains("localhost");
+        if matches!(
+            cfg.active_provider,
+            ProviderKind::LocalOpenai | ProviderKind::OfflineTiny
+        ) && is_local_loopback
+        {
+            cfg.active_provider = ProviderKind::FreeBuiltin;
+            let _ = store.save(cfg);
+            fallback_to_free = true;
+        }
+    }
+
+    let mut status = state.local_llm.status(&engine_root, &model_root);
+    status.message = if fallback_to_free {
+        "已删除模型并自动切回免费内置 AI"
+    } else {
+        "已清理所选文件并释放存储空间"
+    };
+    let app_data_dir = state.app_data_dir.clone();
+    let running_id = status.active_model_id.clone();
+    let overview = tokio::task::spawn_blocking(move || {
+        device_storage::collect_storage_overview(&app_data_dir, &model_root, running_id.as_deref())
+    })
+    .await
+    .map_err(|_| "刷新存储空间统计失败".to_owned())?;
+
+    Ok(DeleteLocalLlmResult {
+        status,
+        overview,
+        fallback_to_free,
+        freed_bytes,
+    })
+}
+
+#[tauri::command]
+pub async fn clear_doc_temp_cache(state: State<'_, AppState>) -> Result<StorageOverview, String> {
+    let active_jobs: HashSet<String> = state
+        .cancel_tokens
+        .lock()
+        .unwrap_or_else(|err| err.into_inner())
+        .keys()
+        .cloned()
+        .collect();
+    let app_data_dir = state.app_data_dir.clone();
+    tokio::task::spawn_blocking(move || {
+        device_storage::clear_doc_temp_dirs(&app_data_dir, &active_jobs);
+    })
+    .await
+    .map_err(|_| "清理文档缓存失败".to_owned())?;
+    get_storage_overview(state).await
+}
+
+#[tauri::command]
+pub async fn stop_local_llm(state: State<'_, AppState>) -> Result<LocalLlmStatus, String> {
     let llm = &state.local_llm;
     let _operation = llm
         .operation
@@ -385,39 +742,20 @@ pub fn stop_local_llm(state: State<'_, AppState>) -> Result<LocalLlmStatus, Stri
         .lock()
         .unwrap_or_else(|err| err.into_inner())
         .server = None;
-    let mut status = llm.status(&state.app_data_dir.join("local-llm"));
+    let engine_root = state.app_data_dir.join("local-llm");
+    let model_root = resolve_model_root(&state).await;
+    let mut status = llm.status(&engine_root, &model_root);
     status.message = "本地大模型服务已停止";
     Ok(status)
 }
 
 #[tauri::command]
-pub fn delete_local_llm_model(
+pub async fn delete_local_llm_model(
     state: State<'_, AppState>,
     preset_id: LocalLlmPresetId,
 ) -> Result<LocalLlmStatus, String> {
-    let llm = &state.local_llm;
-    let _operation = llm
-        .operation
-        .try_lock()
-        .map_err(|_| "本地大模型正在部署，请稍候".to_owned())?;
-    {
-        let mut process = llm.process.lock().unwrap_or_else(|err| err.into_inner());
-        if process
-            .server
-            .as_ref()
-            .is_some_and(|s| s.model_id == preset_id.id())
-        {
-            process.server = None;
-        }
-    }
-    let root = state.app_data_dir.join("local-llm");
-    let path = root.join(preset_id.file());
-    if path.exists() {
-        fs::remove_file(&path).map_err(|_| "无法删除模型文件，请稍后重试".to_owned())?;
-    }
-    let mut status = llm.status(&root);
-    status.message = "已删除缓存模型并释放空间";
-    Ok(status)
+    let res = delete_local_llm_item(state, "preset".into(), Some(preset_id.id().to_owned())).await?;
+    Ok(res.status)
 }
 
 #[tauri::command]
@@ -431,10 +769,11 @@ pub async fn deploy_custom_local_llm(
         .operation
         .try_lock()
         .map_err(|_| "本地大模型正在部署，请稍候".to_owned())?;
-    let root = state.app_data_dir.join("local-llm");
-    match deploy_custom(&app, llm, &root, &file_path).await {
+    let engine_root = state.app_data_dir.join("local-llm");
+    let model_root = resolve_model_root(&state).await;
+    match deploy_custom(&app, llm, &engine_root, &model_root, &file_path).await {
         Ok(()) => {
-            let status = llm.status(&root);
+            let status = llm.status(&engine_root, &model_root);
             progress(&app, "ready", 100.0, 0, 0, status.message);
             Ok(status)
         }
@@ -448,13 +787,15 @@ pub async fn deploy_custom_local_llm(
 async fn deploy_custom(
     app: &AppHandle,
     llm: &LocalLlm,
-    root: &Path,
+    engine_root: &Path,
+    model_root: &Path,
     file_path: &str,
 ) -> Result<(), String> {
     if let Some(notice) = PLATFORM_NOTICE {
         return Err(notice.into());
     }
-    fs::create_dir_all(root).map_err(|_| "无法创建模型文件夹，请检查存储权限后重试")?;
+    fs::create_dir_all(engine_root).map_err(|_| "无法创建引擎文件夹，请检查存储权限后重试")?;
+    fs::create_dir_all(model_root).map_err(|_| "无法创建模型文件夹，请检查存储权限后重试")?;
     let android_native = find_android_native_server();
     if IS_MOBILE && android_native.is_none() {
         return Err("自定义 GGUF 模型需要 ARM64 安卓真机内置的原生 llama.cpp 引擎。".into());
@@ -463,7 +804,7 @@ async fn deploy_custom(
     let resolved_path: PathBuf =
         if let Some(url) = crate::documents::staging::document_url(file_path).map_err(|e| e.to_string())? {
             progress(app, "model", 10.0, 0, 0, "正在导入所选 GGUF 模型文件...");
-            let custom_dir = root.join("custom");
+            let custom_dir = model_root.join("custom");
             fs::create_dir_all(&custom_dir).map_err(|_| "无法创建自定义模型目录")?;
             let raw_name = url
                 .path_segments()
@@ -518,7 +859,7 @@ async fn deploy_custom(
             p
         };
 
-    if !IS_MOBILE && !engine_installed(&root.join("bin")) {
+    if !IS_MOBILE && !engine_installed(&engine_root.join("bin")) {
         let client = Client::builder()
             .user_agent("Folio-Translate")
             .connect_timeout(Duration::from_secs(10))
@@ -529,7 +870,7 @@ async fn deploy_custom(
             .lock()
             .unwrap_or_else(|err| err.into_inner())
             .server = None;
-        install_engine(app, &client, root).await?;
+        install_engine(app, &client, engine_root).await?;
     }
 
     let model_bytes = fs::metadata(&resolved_path).map(|m| m.len()).unwrap_or(0);
@@ -545,7 +886,7 @@ async fn deploy_custom(
         .timeout(Duration::from_secs(2))
         .build()
         .map_err(|_| "无法检查本地大模型是否已启动，请重试")?;
-    start_server_for_path(llm, root, &resolved_path, &model_id, model_bytes, true, android_native)?;
+    start_server_for_path(llm, engine_root, &resolved_path, &model_id, model_bytes, true, android_native)?;
     if let Err(error) = wait_until_ready(llm, &health_client).await {
         llm.process
             .lock()
@@ -553,7 +894,7 @@ async fn deploy_custom(
             .server = None;
         return Err(format!(
             "{error}。日志：{}",
-            root.join("llama-server.log").display()
+            engine_root.join("llama-server.log").display()
         ));
     }
     Ok(())
@@ -570,15 +911,20 @@ pub async fn deploy_local_llm(
         .operation
         .try_lock()
         .map_err(|_| "本地大模型正在部署，请稍候".to_owned())?;
-    let root = state.app_data_dir.join("local-llm");
-    match deploy(&app, llm, &root, preset_id).await {
+    let engine_root = state.app_data_dir.join("local-llm");
+    let model_root = resolve_model_root(&state).await;
+    match deploy(&app, llm, &engine_root, &model_root, preset_id).await {
         Ok(()) => {
-            let status = llm.status(&root);
+            let status = llm.status(&engine_root, &model_root);
             progress(&app, "ready", 100.0, 0, 0, status.message);
             Ok(status)
         }
         Err(error) => {
-            progress(&app, "error", 0.0, 0, 0, &error);
+            if error.contains("已取消") {
+                progress(&app, "cancelled", 0.0, 0, 0, &error);
+            } else {
+                progress(&app, "error", 0.0, 0, 0, &error);
+            }
             Err(error)
         }
     }
@@ -587,7 +933,8 @@ pub async fn deploy_local_llm(
 async fn deploy(
     app: &AppHandle,
     llm: &LocalLlm,
-    root: &Path,
+    engine_root: &Path,
+    model_root: &Path,
     preset: LocalLlmPresetId,
 ) -> Result<(), String> {
     if let Some(notice) = PLATFORM_NOTICE {
@@ -606,11 +953,12 @@ async fn deploy(
                 .into(),
         );
     }
-    let status = llm.status(root);
+    let status = llm.status(engine_root, model_root);
     if status.active_model_id.as_deref() == Some(preset.id()) {
         return Ok(());
     }
-    fs::create_dir_all(root).map_err(|_| "无法创建模型文件夹，请检查存储权限后重试")?;
+    fs::create_dir_all(engine_root).map_err(|_| "无法创建引擎文件夹，请检查存储权限后重试")?;
+    fs::create_dir_all(model_root).map_err(|_| "无法创建模型文件夹，请检查存储权限后重试")?;
     let client = Client::builder()
         .user_agent("Folio-Translate")
         .connect_timeout(Duration::from_secs(10))
@@ -625,14 +973,14 @@ async fn deploy(
             LocalLlmPresetId::Qwen3_06b | LocalLlmPresetId::Qwen3_17b
         )
     };
-    if !IS_MOBILE && !use_inprocess && !engine_installed(&root.join("bin")) {
+    if !IS_MOBILE && !use_inprocess && !engine_installed(&engine_root.join("bin")) {
         llm.process
             .lock()
             .unwrap_or_else(|err| err.into_inner())
             .server = None;
-        install_engine(app, &client, root).await?;
+        install_engine(app, &client, engine_root).await?;
     }
-    if !preset.cached(root) {
+    if !preset.cached(model_root) {
         let (repo, size, sha) = preset.download();
         let file = preset.file();
         let channels = [
@@ -649,19 +997,36 @@ async fn deploy(
                 OVERSEAS,
             ),
         ];
-        fetch_from_channels(
+        let cancel = CancellationToken::new();
+        let keep_part = Arc::new(AtomicBool::new(true));
+        {
+            *llm.active_download
+                .lock()
+                .unwrap_or_else(|err| err.into_inner()) = Some(ActiveDownload {
+                cancel: cancel.clone(),
+                keep_part: Arc::clone(&keep_part),
+                model_id: preset.id().to_owned(),
+            });
+        }
+        let dl_res = fetch_model_resumable_channels(
             app,
             &client,
-            root,
-            "model",
+            model_root,
+            file,
             preset.display_label(),
             channels,
             size,
             sha,
+            cancel,
+            keep_part,
         )
-        .await?
-        .persist(root.join(file))
-        .map_err(|_| "无法保存模型，请检查磁盘空间和存储权限后重试")?;
+        .await;
+        {
+            *llm.active_download
+                .lock()
+                .unwrap_or_else(|err| err.into_inner()) = None;
+        }
+        dl_res?;
     }
 
     progress(app, "starting", 0.0, 0, 0, "正在加载本地大模型到内存...");
@@ -679,7 +1044,7 @@ async fn deploy(
             .map_err(|_| "无法读取本地端口")?
             .port();
         let handle = crate::engines::mobile_llm::spawn_inprocess_server(
-            root.join(preset.file()),
+            model_root.join(preset.file()),
             preset.id().to_owned(),
             listener,
         )
@@ -706,8 +1071,8 @@ async fn deploy(
         .map_err(|_| "无法检查本地大模型是否已启动，请重新打开应用后重试")?;
     start_server_for_path(
         llm,
-        root,
-        &root.join(preset.file()),
+        engine_root,
+        &model_root.join(preset.file()),
         preset.id(),
         preset.download().1,
         preset.is_qwen4(),
@@ -720,7 +1085,7 @@ async fn deploy(
             .server = None;
         return Err(format!(
             "{error}。日志：{}",
-            root.join("llama-server.log").display()
+            engine_root.join("llama-server.log").display()
         ));
     }
     Ok(())
@@ -1072,6 +1437,215 @@ async fn fetch_from_channels(
     Err(format!(
         "国内通道和海外通道均未能下载{item}。{reason}，请重试。"
     ))
+}
+
+async fn fetch_model_resumable_channels(
+    app: &AppHandle,
+    client: &Client,
+    model_root: &Path,
+    file_name: &str,
+    item: &str,
+    channels: [(String, &str); 3],
+    size: u64,
+    sha: &str,
+    cancel: CancellationToken,
+    keep_part: Arc<AtomicBool>,
+) -> Result<(), String> {
+    let part_path = model_root.join(format!("{file_name}.part"));
+    let final_path = model_root.join(file_name);
+    let mut reason = String::new();
+
+    for (url, channel) in channels {
+        if cancel.is_cancelled() {
+            if !keep_part.load(Ordering::SeqCst) {
+                let _ = fs::remove_file(&part_path);
+            }
+            return Err("下载已取消".into());
+        }
+        let message = format!("正在通过{channel}下载{item}");
+        match fetch_resumable_once(
+            client,
+            &url,
+            &part_path,
+            size,
+            &cancel,
+            &keep_part,
+            |bytes| {
+                progress(
+                    app,
+                    "model",
+                    bytes as f64 / size as f64 * 100.0,
+                    bytes,
+                    size,
+                    &message,
+                );
+            },
+        )
+        .await
+        {
+            Ok(()) => {
+                progress(app, "model", 99.5, size, size, "正在校验模型文件完整性 (SHA-256)...");
+                let part_clone = part_path.clone();
+                let expected = sha.to_owned();
+                let valid = tokio::task::spawn_blocking(move || -> io::Result<bool> {
+                    let mut f = fs::File::open(&part_clone)?;
+                    let mut hasher = Sha256::new();
+                    let mut buf = vec![0u8; 1024 * 1024];
+                    loop {
+                        let n = f.read(&mut buf)?;
+                        if n == 0 {
+                            break;
+                        }
+                        hasher.update(&buf[..n]);
+                    }
+                    Ok(hex::encode(hasher.finalize()) == expected)
+                })
+                .await
+                .map_err(|_| "校验任务意外中断".to_owned())?
+                .map_err(|_| "无法读取下载文件进行校验".to_owned())?;
+
+                if !valid {
+                    let _ = fs::remove_file(&part_path);
+                    reason = "收到的文件未通过完整性检查".into();
+                    continue;
+                }
+                fs::rename(&part_path, &final_path)
+                    .map_err(|_| "无法保存模型，请检查磁盘空间和存储权限后重试")?;
+                return Ok(());
+            }
+            Err(err) => {
+                if cancel.is_cancelled() {
+                    if !keep_part.load(Ordering::SeqCst) {
+                        let _ = fs::remove_file(&part_path);
+                    }
+                    return Err("下载已取消".into());
+                }
+                reason = err.to_owned();
+            }
+        }
+    }
+    Err(format!(
+        "国内通道和海外通道均未能下载{item}。{reason}，请重试。"
+    ))
+}
+
+async fn fetch_resumable_once(
+    client: &Client,
+    url: &str,
+    part_path: &Path,
+    size: u64,
+    cancel: &CancellationToken,
+    keep_part: &Arc<AtomicBool>,
+    report: impl Fn(u64),
+) -> Result<(), &'static str> {
+    let mut existing = fs::metadata(part_path).map(|m| m.len()).unwrap_or(0);
+    if existing > size {
+        let _ = fs::remove_file(part_path);
+        existing = 0;
+    }
+    if existing == size {
+        report(size);
+        return Ok(());
+    }
+    report(existing);
+
+    let mut file = tokio::fs::OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(part_path)
+        .await
+        .map_err(|_| "无法创建或续写模型分片文件，请检查磁盘空间和权限")?;
+
+    let mut bytes = existing;
+    let mut updated = Instant::now();
+
+    while bytes < size {
+        if cancel.is_cancelled() {
+            drop(file);
+            if !keep_part.load(Ordering::SeqCst) {
+                let _ = fs::remove_file(part_path);
+            }
+            return Err("下载已取消");
+        }
+        let mut end = (bytes + 128 * 1024 * 1024).min(size);
+        let req_fut = client
+            .get(url)
+            .header(reqwest::header::RANGE, format!("bytes={bytes}-{}", end - 1))
+            .send();
+        let response_res = tokio::select! {
+            _ = cancel.cancelled() => {
+                drop(file);
+                if !keep_part.load(Ordering::SeqCst) {
+                    let _ = fs::remove_file(part_path);
+                }
+                return Err("下载已取消");
+            }
+            res = req_fut => res,
+        };
+        let mut response = response_res
+            .and_then(reqwest::Response::error_for_status)
+            .map_err(|_| "无法连接下载服务，请检查网络连接")?;
+
+        if response.status() == reqwest::StatusCode::OK {
+            // Server ignored Range and sent full file from byte 0; truncate and restart cleanly.
+            drop(file);
+            file = tokio::fs::OpenOptions::new()
+                .create(true)
+                .write(true)
+                .truncate(true)
+                .open(part_path)
+                .await
+                .map_err(|_| "无法重写模型分片文件")?;
+            bytes = 0;
+            end = size;
+        } else {
+            let expected = format!("bytes {bytes}-{}/{}", end - 1, size);
+            let actual = response
+                .headers()
+                .get(reqwest::header::CONTENT_RANGE)
+                .and_then(|v| v.to_str().ok());
+            if response.status() != reqwest::StatusCode::PARTIAL_CONTENT || actual != Some(&expected) {
+                return Err("收到的模型分片不完整");
+            }
+        }
+
+        loop {
+            let chunk_res = tokio::select! {
+                _ = cancel.cancelled() => {
+                    let _ = file.flush().await;
+                    drop(file);
+                    if !keep_part.load(Ordering::SeqCst) {
+                        let _ = fs::remove_file(part_path);
+                    }
+                    return Err("下载已取消");
+                }
+                c = response.chunk() => c,
+            };
+            let Some(chunk) = chunk_res.map_err(|_| "下载意外中断，已保留断点进度")? else {
+                break;
+            };
+            bytes += chunk.len() as u64;
+            if bytes > end {
+                return Err("收到的文件大小不正确");
+            }
+            file.write_all(&chunk)
+                .await
+                .map_err(|_| "无法写入下载文件，请检查磁盘空间和存储权限")?;
+            if bytes < size && updated.elapsed() >= Duration::from_millis(250) {
+                report(bytes);
+                updated = Instant::now();
+            }
+        }
+        if bytes != end {
+            return Err("下载意外中断，已保留断点进度");
+        }
+    }
+    file.flush()
+        .await
+        .map_err(|_| "无法保存下载文件，请检查磁盘空间和存储权限")?;
+    drop(file);
+    report(bytes);
+    Ok(())
 }
 
 fn reserve_local_port() -> io::Result<TcpListener> {

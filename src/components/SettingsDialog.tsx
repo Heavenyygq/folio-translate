@@ -10,6 +10,8 @@ import {
   Download,
   Eye,
   EyeOff,
+  FolderOpen,
+  HardDrive,
   ImagePlus,
   Loader2,
   LogIn,
@@ -25,6 +27,7 @@ import {
 import type {
   AppConfig,
   CacheStats,
+  DeviceProfile,
   EngineEnvironmentStatus,
   LocalLlmPresetId,
   LocalLlmProgressEvent,
@@ -33,17 +36,28 @@ import type {
   ProviderKind,
   ReasoningEffort,
   ServiceTier,
+  StorageOverview,
 } from "@/types/ipc";
 import {
+  cancelLocalLlmDownload,
+  clearDocTempCache,
   clearTranslationCache,
+  deleteLocalLlmItem,
+  deployCustomLocalLlm,
   deployLocalLlm,
+  detectDeviceProfile,
   detectEngines,
   disconnectChatgptOAuth,
   getCacheStats,
   getLocalLlmStatus,
+  getStorageOverview,
   installBabeldoc,
   isMobileRuntime,
+  openLocalLlmDir,
+  pickLocalGgufFile,
+  pickLocalLlmDirectory,
   saveAppConfig,
+  setLocalLlmDir,
   startChatgptOAuth,
   stopLocalLlm,
   subscribeLocalLlmEvents,
@@ -466,6 +480,10 @@ export function SettingsDialog({
   const [deployingLocalLlm, setDeployingLocalLlm] = useState(false);
   const [localLlmProgress, setLocalLlmProgress] = useState<LocalLlmProgressEvent | null>(null);
   const [localLlmError, setLocalLlmError] = useState<string | null>(null);
+  const [deviceProfile, setDeviceProfile] = useState<DeviceProfile | null>(null);
+  const [storageOverview, setStorageOverview] = useState<StorageOverview | null>(null);
+  const [pendingDirMove, setPendingDirMove] = useState<string | null>(null);
+  const [storageBusy, setStorageBusy] = useState(false);
 
   useEffect(() => {
     if (!open) return;
@@ -476,8 +494,11 @@ export function SettingsDialog({
     setShowOpenaiKey(false);
     setShowCustomKey(false);
     setLocalLlmError(null);
+    setPendingDirMove(null);
     void detectEngines().then(setEngines);
     void getCacheStats().then(setCacheStats);
+    void getStorageOverview().then(setStorageOverview).catch(() => {});
+    void detectDeviceProfile().then(setDeviceProfile).catch(() => {});
     void getLocalLlmStatus().then((st) => {
       setLocalLlmStatus(st);
       if (
@@ -599,8 +620,99 @@ export function SettingsDialog({
     try {
       const status = await stopLocalLlm();
       setLocalLlmStatus(status);
+      void getStorageOverview().then(setStorageOverview).catch(() => {});
     } finally {
       setDeployingLocalLlm(false);
+    }
+  }
+
+  async function handlePickModelDir() {
+    const picked = await pickLocalLlmDirectory();
+    if (!picked) return;
+    const hasExisting = (storageOverview?.modelsBytes ?? 0) + (storageOverview?.partsBytes ?? 0) > 0;
+    if (hasExisting) {
+      setPendingDirMove(picked);
+    } else {
+      await applyNewModelDir(picked, false);
+    }
+  }
+
+  async function applyNewModelDir(newDir: string, migrateExisting: boolean) {
+    setStorageBusy(true);
+    setLocalLlmError(null);
+    setPendingDirMove(null);
+    try {
+      const updated = await setLocalLlmDir(newDir, migrateExisting);
+      setDeviceProfile(updated);
+      setDraft((prev) => ({ ...prev, localLlmDir: newDir }));
+      const [st, ov] = await Promise.all([getLocalLlmStatus(), getStorageOverview()]);
+      setLocalLlmStatus(st);
+      setStorageOverview(ov);
+    } catch (err) {
+      setLocalLlmError(err instanceof Error ? err.message : String(err));
+    } finally {
+      setStorageBusy(false);
+    }
+  }
+
+  async function handleImportCustomGguf() {
+    const picked = await pickLocalGgufFile();
+    if (!picked) return;
+    setDeployingLocalLlm(true);
+    setLocalLlmError(null);
+    try {
+      const status = await deployCustomLocalLlm(picked);
+      setLocalLlmStatus(status);
+      if (status.baseUrl && status.activeModelId) {
+        const nextConfig: AppConfig = {
+          ...draft,
+          activeProvider: "local_openai",
+          credentials: {
+            ...draft.credentials,
+            localBaseUrl: status.baseUrl,
+            localModel: status.activeModelId,
+          },
+        };
+        setDraft(nextConfig);
+        const saved = await saveAppConfig(nextConfig);
+        onConfigSaved(saved);
+      }
+      void getStorageOverview().then(setStorageOverview).catch(() => {});
+    } catch (err) {
+      setLocalLlmError(err instanceof Error ? err.message : String(err));
+    } finally {
+      setDeployingLocalLlm(false);
+      setLocalLlmProgress(null);
+    }
+  }
+
+  async function handleDeleteStorageItem(kind: "preset" | "part" | "custom" | "all", id?: string) {
+    setStorageBusy(true);
+    setLocalLlmError(null);
+    try {
+      const res = await deleteLocalLlmItem(kind, id);
+      setLocalLlmStatus(res.status);
+      setStorageOverview(res.overview);
+      void detectDeviceProfile().then(setDeviceProfile).catch(() => {});
+      if (res.fallbackToFree) {
+        const next: AppConfig = { ...draft, activeProvider: "free_builtin" };
+        setDraft(next);
+        onConfigSaved(next);
+      }
+    } catch (err) {
+      setLocalLlmError(err instanceof Error ? err.message : String(err));
+    } finally {
+      setStorageBusy(false);
+    }
+  }
+
+  async function handleClearDocTempCache() {
+    setStorageBusy(true);
+    try {
+      const ov = await clearDocTempCache();
+      setStorageOverview(ov);
+    } finally {
+      setStorageBusy(false);
     }
   }
 
@@ -686,7 +798,7 @@ export function SettingsDialog({
                 value="engine"
                 className="rounded-full py-1.5 text-[13px] font-medium text-ink-secondary transition-[background-color,color,box-shadow] data-[state=active]:bg-sheet data-[state=active]:font-semibold data-[state=active]:text-lapis data-[state=active]:shadow-xs cursor-pointer"
               >
-                引擎与缓存
+                引擎与存储空间
               </Tabs.Trigger>
             </Tabs.List>
 
@@ -1263,7 +1375,96 @@ export function SettingsDialog({
                           停止服务
                         </Button>
                       )}
+
+                      {deployingLocalLlm && (
+                        <Button
+                          variant="destructive"
+                          size="sm"
+                          onClick={() => void cancelLocalLlmDownload(true)}
+                        >
+                          <X className="h-3.5 w-3.5" />
+                          取消下载（保留断点）
+                        </Button>
+                      )}
+
+                      {!deployingLocalLlm && (
+                        <Button
+                          variant="outline"
+                          size="sm"
+                          onClick={() => void handleImportCustomGguf()}
+                        >
+                          <FolderOpen className="h-3.5 w-3.5" />
+                          导入本地 .gguf
+                        </Button>
+                      )}
                     </div>
+
+                    {/* Save Directory Picker & Open Folder */}
+                    {deviceProfile && (
+                      <div className="space-y-2 rounded-xl border border-rule bg-sheet/75 px-3 py-2.5 text-[12px]">
+                        <div className="flex flex-wrap items-center justify-between gap-2">
+                          <div className="min-w-0 flex-1">
+                            <div className="flex items-center gap-1.5 font-medium text-ink">
+                              <HardDrive className="h-3.5 w-3.5 shrink-0 text-lapis" />
+                              <span className="truncate" title={deviceProfile.targetDir}>
+                                模型目录：{deviceProfile.targetDir}
+                              </span>
+                            </div>
+                            <div className="mt-0.5 text-[11px] text-ink-muted tabular-nums">
+                              当前盘剩余 {formatBytes(deviceProfile.diskFreeBytes)} · 系统推荐 {deviceProfile.bestPreset}
+                            </div>
+                          </div>
+                          <div className="flex shrink-0 items-center gap-1.5">
+                            <button
+                              type="button"
+                              disabled={storageBusy || deployingLocalLlm}
+                              onClick={() => void handlePickModelDir()}
+                              className="rounded-lg border border-rule bg-sheet px-2.5 py-1 text-[11.5px] font-medium text-lapis hover:border-lapis-rule cursor-pointer"
+                            >
+                              更改目录
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => void openLocalLlmDir()}
+                              className="rounded-lg border border-rule bg-sheet px-2.5 py-1 text-[11.5px] font-medium text-ink-secondary hover:text-ink cursor-pointer"
+                            >
+                              打开文件夹
+                            </button>
+                          </div>
+                        </div>
+
+                        {pendingDirMove && (
+                          <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-ochre-rule bg-ochre-tint/70 px-2.5 py-2 text-[11.5px]">
+                            <span className="text-ink">
+                              新目录：{pendingDirMove}，是否迁移已有模型？
+                            </span>
+                            <div className="flex items-center gap-1.5">
+                              <button
+                                type="button"
+                                onClick={() => void applyNewModelDir(pendingDirMove, true)}
+                                className="rounded-md bg-lapis px-2 py-0.5 font-semibold text-white cursor-pointer"
+                              >
+                                迁移已有模型
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => void applyNewModelDir(pendingDirMove, false)}
+                                className="rounded-md border border-rule bg-sheet px-2 py-0.5 font-medium text-ink cursor-pointer"
+                              >
+                                仅对新下载生效
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => setPendingDirMove(null)}
+                                className="px-1.5 text-ink-muted cursor-pointer"
+                              >
+                                取消
+                              </button>
+                            </div>
+                          </div>
+                        )}
+                      </div>
+                    )}
                   </div>
 
                   {/* Advanced: Manual Ollama / LM Studio connection */}
@@ -1806,6 +2007,130 @@ export function SettingsDialog({
                   })}
                 </div>
               </div>
+
+              {/* Visual Storage Space Overview & Granular Deletion */}
+              {storageOverview && (
+                <div className="space-y-3 py-4">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div className="flex items-center gap-2">
+                      <HardDrive className="h-4 w-4 text-lapis" strokeWidth={1.8} />
+                      <span className="text-[15px] font-semibold text-ink">存储空间占用</span>
+                    </div>
+                    <span className="text-[12.5px] font-semibold text-ink-secondary tabular-nums">
+                      Folio 共占 {formatBytes(storageOverview.totalFolioBytes)} · 模型盘剩{" "}
+                      {formatBytes(storageOverview.modelDirFreeBytes)}
+                    </span>
+                  </div>
+
+                  {/* Segmented Stacked Bar */}
+                  {(() => {
+                    const tot = Math.max(1, storageOverview.totalFolioBytes);
+                    const segs = [
+                      { label: "模型文件", bytes: storageOverview.modelsBytes, color: "bg-lapis" },
+                      { label: "未完分片", bytes: storageOverview.partsBytes, color: "bg-ochre-solid" },
+                      { label: "引擎工具", bytes: storageOverview.enginesBytes, color: "bg-verdigris-solid" },
+                      { label: "文档缓存", bytes: storageOverview.docCacheBytes, color: "bg-vermilion-solid" },
+                      { label: "译文库", bytes: storageOverview.sqliteDbBytes, color: "bg-ink-muted" },
+                    ];
+                    return (
+                      <div className="space-y-2">
+                        <div className="flex h-2.5 w-full overflow-hidden rounded-full bg-linen">
+                          {segs
+                            .filter((s) => s.bytes > 0)
+                            .map((s) => (
+                              <div
+                                key={s.label}
+                                title={`${s.label}: ${formatBytes(s.bytes)}`}
+                                className={cn("h-full transition-[width] duration-300", s.color)}
+                                style={{ width: `${Math.max(2, (s.bytes / tot) * 100)}%` }}
+                              />
+                            ))}
+                        </div>
+                        <div className="flex flex-wrap gap-x-3 gap-y-1 text-[11px] text-ink-muted tabular-nums">
+                          {segs.map((s) => (
+                            <span key={s.label} className="inline-flex items-center gap-1">
+                              <span className={cn("h-2 w-2 rounded-full", s.color)} />
+                              {s.label} {formatBytes(s.bytes)}
+                            </span>
+                          ))}
+                        </div>
+                      </div>
+                    );
+                  })()}
+
+                  {/* Granular Item List */}
+                  {storageOverview.items.length > 0 && (
+                    <div className="divide-y divide-rule overflow-hidden rounded-xl border border-rule bg-sheet/75">
+                      {storageOverview.items.map((item) => (
+                        <div
+                          key={`${item.kind}-${item.id}`}
+                          className="flex items-center justify-between gap-2 px-3 py-2 text-[12.5px]"
+                        >
+                          <div className="min-w-0 flex-1">
+                            <div className="flex items-center gap-1.5">
+                              <span className="truncate font-medium text-ink">{item.name}</span>
+                              {item.running && (
+                                <span className="shrink-0 rounded-full bg-verdigris-tint px-1.5 py-0.5 text-[10px] font-semibold text-verdigris">
+                                  运行中
+                                </span>
+                              )}
+                            </div>
+                            <div className="text-[11px] text-ink-muted tabular-nums">
+                              {formatBytes(item.sizeBytes)}
+                            </div>
+                          </div>
+                          {item.deletable && (
+                            <button
+                              type="button"
+                              disabled={storageBusy}
+                              onClick={() => {
+                                if (item.kind === "doc_cache") {
+                                  void handleClearDocTempCache();
+                                } else if (item.kind === "sqlite_db") {
+                                  void handleClearCache().then(() =>
+                                    getStorageOverview().then(setStorageOverview)
+                                  );
+                                } else if (
+                                  item.kind === "preset" ||
+                                  item.kind === "part" ||
+                                  item.kind === "custom"
+                                ) {
+                                  void handleDeleteStorageItem(item.kind, item.id);
+                                }
+                              }}
+                              className="inline-flex shrink-0 items-center gap-1 rounded-lg border border-vermilion-rule/70 bg-vermilion-tint/60 px-2 py-1 text-[11px] font-semibold text-vermilion hover:bg-vermilion-tint cursor-pointer disabled:opacity-50"
+                            >
+                              <Trash2 className="h-3 w-3" />
+                              删除
+                            </button>
+                          )}
+                        </div>
+                      ))}
+                    </div>
+                  )}
+
+                  <div className="flex flex-wrap items-center justify-between gap-2 text-[11.5px]">
+                    <button
+                      type="button"
+                      onClick={() => void openLocalLlmDir()}
+                      className="inline-flex items-center gap-1 font-medium text-lapis hover:underline cursor-pointer"
+                    >
+                      <FolderOpen className="h-3.5 w-3.5" />
+                      打开模型目录
+                    </button>
+                    {storageOverview.partsBytes > 0 && (
+                      <button
+                        type="button"
+                        disabled={storageBusy}
+                        onClick={() => void handleDeleteStorageItem("part")}
+                        className="font-medium text-ochre hover:underline cursor-pointer"
+                      >
+                        清理未完成分片 ({formatBytes(storageOverview.partsBytes)})
+                      </button>
+                    )}
+                  </div>
+                </div>
+              )}
 
               <div className="pt-4">
                 <div className="flex items-center justify-between gap-4">

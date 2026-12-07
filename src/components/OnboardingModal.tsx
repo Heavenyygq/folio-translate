@@ -1,21 +1,32 @@
 import { useEffect, useState } from "react";
 import {
+  AlertTriangle,
   ArrowLeft,
   ArrowRight,
   Check,
   Columns2,
   Cpu,
+  Download,
   FileUp,
+  FolderOpen,
+  HardDrive,
   Keyboard,
+  Loader2,
   Palette,
   Sparkles,
   X,
 } from "lucide-react";
 import { THEME_OPTIONS, type AppTheme } from "@/lib/theme";
-import { isMobileRuntime } from "@/lib/ipc";
+import type { DeviceProfile, LocalLlmPresetId } from "@/types/ipc";
+import {
+  detectDeviceProfile,
+  isMobileRuntime,
+  pickLocalLlmDirectory,
+  setLocalLlmDir,
+} from "@/lib/ipc";
 import { ThemeFolioMark } from "@/components/ui/RetroGraphics";
 import { Button } from "@/components/ui/primitives";
-import { cn } from "@/lib/utils";
+import { cn, formatBytes } from "@/lib/utils";
 
 const ONBOARDING_STORAGE_KEY = "folio-onboarding-seen-v1";
 
@@ -43,6 +54,7 @@ interface OnboardingModalProps {
   theme: AppTheme;
   onSelectTheme: (theme: AppTheme) => void;
   onOpenSettings: () => void;
+  onStartBackgroundModelDownload?: (presetId: LocalLlmPresetId) => void;
 }
 
 export function OnboardingModal({
@@ -51,15 +63,46 @@ export function OnboardingModal({
   theme,
   onSelectTheme,
   onOpenSettings,
+  onStartBackgroundModelDownload,
 }: OnboardingModalProps) {
   const [step, setStep] = useState(0);
+  const [profile, setProfile] = useState<DeviceProfile | null>(null);
+  const [profileLoading, setProfileLoading] = useState(false);
+  const [selectedPreset, setSelectedPreset] = useState<LocalLlmPresetId>("qwen4-9b");
+  const [dirChanging, setDirChanging] = useState(false);
+  const [dirError, setDirError] = useState<string | null>(null);
   const totalSteps = 4;
   const onMobile = isMobileRuntime();
 
   useEffect(() => {
     if (!open) return;
     setStep(0);
+    setDirError(null);
+    setProfileLoading(true);
+    void detectDeviceProfile()
+      .then((p) => {
+        setProfile(p);
+        setSelectedPreset(p.bestPreset);
+      })
+      .catch(() => {})
+      .finally(() => setProfileLoading(false));
   }, [open]);
+
+  async function handleChangeDir() {
+    const picked = await pickLocalLlmDirectory();
+    if (!picked) return;
+    setDirChanging(true);
+    setDirError(null);
+    try {
+      const updated = await setLocalLlmDir(picked, false);
+      setProfile(updated);
+      setSelectedPreset(updated.bestPreset);
+    } catch (err) {
+      setDirError(err instanceof Error ? err.message : String(err));
+    } finally {
+      setDirChanging(false);
+    }
+  }
 
   useEffect(() => {
     if (!open) return;
@@ -159,7 +202,7 @@ export function OnboardingModal({
                   <Cpu className="h-5 w-5 text-verdigris" strokeWidth={1.8} />
                   <div className="mt-2 text-[13.5px] font-bold text-ink">开箱即用 + 本地 AI</div>
                   <p className="mt-1 text-[12px] leading-relaxed text-ink-muted">
-                    自带免费内置 AI，也支持一键下载部署本地 Qwen3.5 大模型完全离线用。
+                    自带免费内置 AI，也可按本机硬件自动推荐并离线部署 Qwen4 / Qwen3.5 大模型。
                   </p>
                 </div>
               </div>
@@ -221,52 +264,166 @@ export function OnboardingModal({
           )}
 
           {step === 2 && (
-            <div className="motion-enter space-y-4">
-              <div>
-                <div className="text-[12px] font-semibold text-verdigris">AI 引擎说明</div>
-                <h2 className="font-editorial mt-1 text-[22px] font-bold text-ink">
-                  小白零配置直出，高手可随时接入本地或专属模型
-                </h2>
+            <div className="motion-enter space-y-3.5">
+              <div className="flex flex-wrap items-start justify-between gap-2">
+                <div>
+                  <div className="inline-flex items-center gap-1.5 text-[12px] font-semibold text-verdigris">
+                    <Cpu className="h-3.5 w-3.5" />
+                    硬件体检与本地模型推荐
+                  </div>
+                  <h2 className="font-editorial mt-1 text-[20px] font-bold text-ink">
+                    自动匹配最适合你电脑的离线翻译模型
+                  </h2>
+                </div>
+                <span className="rounded-full bg-verdigris-tint px-2.5 py-1 text-[11px] font-semibold text-verdigris">
+                  默认已开启免费内置 AI
+                </span>
               </div>
 
-              <div className="space-y-3">
-                <div className="rounded-[var(--radius-card)] border border-verdigris-rule bg-verdigris-tint/70 p-4">
-                  <div className="text-[14px] font-bold text-ink">
-                    默认已开启「免费内置 AI」
-                  </div>
-                  <p className="mt-1 text-[12.5px] leading-relaxed text-ink-secondary">
-                    无需注册账号、无需填写 Key，现在关掉引导就能直接翻译文档和文本。
-                  </p>
+              {profileLoading && !profile ? (
+                <div className="flex items-center gap-2 rounded-[var(--radius-card)] border border-rule bg-sheet/80 p-4 text-[13px] text-ink-muted">
+                  <Loader2 className="h-4 w-4 animate-spin text-lapis" />
+                  正在检测本机内存、CPU 与磁盘剩余空间...
                 </div>
+              ) : profile ? (
+                <>
+                  <div className="space-y-2 rounded-[var(--radius-card)] border border-rule bg-sheet/80 p-3.5">
+                    <div className="flex flex-wrap items-center gap-2 text-[12px] text-ink-secondary tabular-nums">
+                      <span className="inline-flex items-center gap-1 rounded-full bg-linen px-2.5 py-0.5 font-semibold text-ink">
+                        <Cpu className="h-3.5 w-3.5 text-lapis" />
+                        {profile.cpuCores} 核 {profile.arch}
+                      </span>
+                      <span className="inline-flex items-center gap-1 rounded-full bg-linen px-2.5 py-0.5 font-semibold text-ink">
+                        内存 {formatBytes(profile.totalRamBytes)}
+                      </span>
+                      <span
+                        className={cn(
+                          "inline-flex items-center gap-1 rounded-full px-2.5 py-0.5 font-semibold",
+                          profile.diskSufficient
+                            ? "bg-verdigris-tint text-verdigris"
+                            : "bg-ochre-tint text-ochre"
+                        )}
+                      >
+                        <HardDrive className="h-3.5 w-3.5" />
+                        目标盘剩余 {formatBytes(profile.diskFreeBytes)}
+                      </span>
+                    </div>
 
-                <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-                  <div className="rounded-[var(--radius-card)] border border-rule bg-sheet/80 p-3.5">
-                    <div className="text-[13.5px] font-bold text-ink">一键本地大模型（推荐隐私文档）</div>
-                    <p className="mt-1 text-[12px] leading-relaxed text-ink-muted">
-                      在「设置 → 本地 LLM」点击一键部署，软件会自动下载推理引擎与最新 Qwen3.5（2B / 4B）模型，全程断网可用。
-                    </p>
-                  </div>
-                  <div className="rounded-[var(--radius-card)] border border-rule bg-sheet/80 p-3.5">
-                    <div className="text-[13.5px] font-bold text-ink">ChatGPT / Gemini / 自定义 API</div>
-                    <p className="mt-1 text-[12px] leading-relaxed text-ink-muted">
-                      内置智谱、硅基流动、DeepSeek、OpenRouter、Kimi 等常用中转与免费额度接口，密钥安全存入系统钥匙串。
-                    </p>
-                  </div>
-                </div>
+                    <div className="flex items-center justify-between gap-2 rounded-lg border border-rule/80 bg-linen/60 px-2.5 py-1.5 text-[11.5px]">
+                      <span className="min-w-0 truncate text-ink-secondary" title={profile.targetDir}>
+                        保存目录：{profile.targetDir}
+                      </span>
+                      <button
+                        type="button"
+                        disabled={dirChanging}
+                        onClick={() => void handleChangeDir()}
+                        className="inline-flex shrink-0 items-center gap-1 rounded-md border border-rule bg-sheet px-2 py-0.5 text-[11.5px] font-semibold text-lapis hover:border-lapis-rule cursor-pointer"
+                      >
+                        {dirChanging ? <Loader2 className="h-3 w-3 animate-spin" /> : <FolderOpen className="h-3 w-3" />}
+                        更改目录
+                      </button>
+                    </div>
 
-                <div className="flex justify-end">
-                  <Button
-                    variant="outline"
-                    size="sm"
-                    onClick={() => {
-                      handleFinish();
-                      onOpenSettings();
-                    }}
-                  >
-                    稍后直接打开引擎设置
-                  </Button>
+                    <div
+                      className={cn(
+                        "flex items-start gap-2 rounded-lg px-2.5 py-2 text-[12px] leading-snug",
+                        profile.diskSufficient
+                          ? "bg-lapis-tint/55 text-ink-secondary"
+                          : "bg-ochre-tint text-ochre"
+                      )}
+                    >
+                      {!profile.diskSufficient && <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0" />}
+                      <span>{profile.recommendationReason}</span>
+                    </div>
+
+                    {dirError && (
+                      <div className="rounded-lg bg-vermilion-tint px-2.5 py-1.5 text-[11.5px] text-vermilion">
+                        {dirError}
+                      </div>
+                    )}
+                  </div>
+
+                  <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+                    {profile.candidates.slice(0, 4).map((cand) => {
+                      const active = selectedPreset === cand.id;
+                      const afterFree = Math.max(0, profile.diskFreeBytes - (cand.cached ? 0 : cand.sizeBytes));
+                      return (
+                        <button
+                          key={cand.id}
+                          type="button"
+                          onClick={() => setSelectedPreset(cand.id)}
+                          className={cn(
+                            "flex flex-col items-start rounded-[var(--radius-card)] border p-3 text-left transition-colors cursor-pointer",
+                            active
+                              ? "border-lapis bg-lapis-tint/45 shadow-xs"
+                              : "border-rule bg-sheet/80 hover:border-rule-strong"
+                          )}
+                        >
+                          <div className="flex w-full items-center justify-between gap-1.5">
+                            <span className="text-[13px] font-bold text-ink">{cand.label}</span>
+                            <div className="flex items-center gap-1">
+                              {cand.recommended && (
+                                <span className="rounded-full bg-lapis px-1.5 py-0.5 text-[10px] font-semibold text-white">
+                                  推荐
+                                </span>
+                              )}
+                              {cand.cached && (
+                                <span className="rounded-full bg-verdigris-tint px-1.5 py-0.5 text-[10px] font-semibold text-verdigris">
+                                  已下载
+                                </span>
+                              )}
+                            </div>
+                          </div>
+                          <div className="mt-1 text-[11.5px] text-ink-muted">{cand.note}</div>
+                          <div className="mt-1.5 flex w-full items-center justify-between text-[11px] tabular-nums">
+                            <span className="font-semibold text-ink-secondary">{formatBytes(cand.sizeBytes)}</span>
+                            <span className={cand.fitsDisk ? "text-ink-muted" : "font-semibold text-vermilion"}>
+                              {cand.cached
+                                ? "无需重复下载"
+                                : cand.fitsDisk
+                                  ? `下载后约剩 ${formatBytes(afterFree)}`
+                                  : "当前分区空间不足"}
+                            </span>
+                          </div>
+                        </button>
+                      );
+                    })}
+                  </div>
+
+                  <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
+                    <Button variant="ghost" size="sm" onClick={handleFinish}>
+                      暂不下载，先用免费 AI
+                    </Button>
+                    <div className="flex items-center gap-2">
+                      <Button
+                        variant="outline"
+                        size="sm"
+                        onClick={() => {
+                          handleFinish();
+                          onOpenSettings();
+                        }}
+                      >
+                        更多引擎设置
+                      </Button>
+                      <Button
+                        variant="brand"
+                        size="sm"
+                        onClick={() => {
+                          onStartBackgroundModelDownload?.(selectedPreset);
+                          handleFinish();
+                        }}
+                      >
+                        <Download className="h-3.5 w-3.5" />
+                        后台下载并进入工作台
+                      </Button>
+                    </div>
+                  </div>
+                </>
+              ) : (
+                <div className="rounded-[var(--radius-card)] border border-verdigris-rule bg-verdigris-tint/70 p-4 text-[13px] text-ink-secondary">
+                  默认已开启「免费内置 AI」，无需配置密钥即可翻译；你也可以随时在「设置 → 本地 LLM」一键部署离线大模型。
                 </div>
-              </div>
+              )}
             </div>
           )}
 

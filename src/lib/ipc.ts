@@ -9,6 +9,8 @@ import type {
   CacheStats,
   ComposeLayoutRequest,
   ComposedOutput,
+  DeleteLocalLlmResult,
+  DeviceProfile,
   DocumentJobStarted,
   DocumentMeta,
   DocumentTranslateRequest,
@@ -25,6 +27,7 @@ import type {
   OAuthSessionInfo,
   ProviderHealth,
   ProviderKind,
+  StorageOverview,
   TextTranslateRequest,
   TextTranslateResponse,
 } from "@/types/ipc";
@@ -372,6 +375,146 @@ export async function deployCustomLocalLlm(filePath: string): Promise<LocalLlmSt
     };
   }
   return invoke<LocalLlmStatus>("deploy_custom_local_llm", { filePath });
+}
+
+export async function detectDeviceProfile(targetDir?: string): Promise<DeviceProfile> {
+  if (!isTauriRuntime()) {
+    const mobile = typeof window !== "undefined" && window.innerWidth < 768;
+    return {
+      platform: mobile ? "android" : "windows",
+      arch: mobile ? "aarch64" : "x86_64",
+      cpuCores: 8,
+      totalRamBytes: (mobile ? 12 : 16) * 1024 ** 3,
+      availableRamBytes: (mobile ? 6 : 9) * 1024 ** 3,
+      nativeEngine: true,
+      armDotprod: mobile,
+      armI8mm: mobile,
+      targetDir: mobile ? "/data/user/0/app.foliotranslate/files/local-llm" : "F:\\FolioModels",
+      diskFreeBytes: 64 * 1024 ** 3,
+      diskTotalBytes: 256 * 1024 ** 3,
+      bestPreset: mobile ? "qwen3.5-4b" : "qwen4-9b",
+      recommendationReason: mobile
+        ? "检测到 12 GB 内存、剩余空间 64.0 GB，优先推荐 Qwen3.5 4B（离线流畅且兼顾翻译质量）。"
+        : "检测到 16 GB 内存、剩余空间 64.0 GB，优先推荐 Qwen4 9B 轻量版（离线流畅且兼顾翻译质量）。",
+      diskSufficient: true,
+      candidates: mobile
+        ? [
+            { id: "qwen4-9b", label: "Qwen4 9B 轻量版", sizeBytes: 3_270_983_104, cached: false, recommended: false, fitsRam: false, fitsDisk: true, note: "社区剪枝 40 层 MoE" },
+            { id: "qwen3.5-4b", label: "Qwen3.5 4B", sizeBytes: 2_740_937_888, cached: false, recommended: true, fitsRam: true, fitsDisk: true, note: "中文稳健主力" },
+            { id: "qwen3.5-2b", label: "Qwen3.5 2B", sizeBytes: 1_280_835_840, cached: false, recommended: false, fitsRam: true, fitsDisk: true, note: "最新轻快主力" },
+            { id: "qwen3-0.6b", label: "Qwen3 0.6B", sizeBytes: 396_705_472, cached: false, recommended: false, fitsRam: true, fitsDisk: true, note: "极速小巧" },
+          ]
+        : [
+            { id: "qwen4-35b-lite", label: "Qwen4 35B-A3B Lite", sizeBytes: 15_975_453_888, cached: false, recommended: false, fitsRam: false, fitsDisk: true, note: "高配精翻" },
+            { id: "qwen4-9b", label: "Qwen4 9B 轻量版", sizeBytes: 3_270_983_104, cached: false, recommended: true, fitsRam: true, fitsDisk: true, note: "社区剪枝 40 层 MoE" },
+            { id: "qwen3.5-4b", label: "Qwen3.5 4B", sizeBytes: 2_740_937_888, cached: false, recommended: false, fitsRam: true, fitsDisk: true, note: "中文稳健主力" },
+            { id: "qwen3.5-2b", label: "Qwen3.5 2B", sizeBytes: 1_280_835_840, cached: false, recommended: false, fitsRam: true, fitsDisk: true, note: "轻快低耗" },
+          ],
+      storageLocations: [
+        {
+          id: "internal",
+          label: mobile ? "应用内置目录" : "默认应用目录",
+          path: mobile ? "/data/user/0/app.foliotranslate/files/local-llm" : "F:\\FolioModels",
+          freeBytes: 64 * 1024 ** 3,
+          totalBytes: 256 * 1024 ** 3,
+          active: true,
+        },
+      ],
+    };
+  }
+  return invoke<DeviceProfile>("detect_device_profile", { targetDir: targetDir ?? null });
+}
+
+export async function pickLocalLlmDirectory(): Promise<string | null> {
+  if (!isTauriRuntime()) return null;
+  const selected = await open({
+    directory: true,
+    multiple: false,
+    title: "选择本地模型保存目录",
+  });
+  if (Array.isArray(selected)) return selected[0] ?? null;
+  return selected;
+}
+
+export async function setLocalLlmDir(
+  newDir: string,
+  migrateExisting: boolean
+): Promise<DeviceProfile> {
+  if (!isTauriRuntime()) {
+    return detectDeviceProfile(newDir);
+  }
+  return invoke<DeviceProfile>("set_local_llm_dir", { newDir, migrateExisting });
+}
+
+export async function openLocalLlmDir(): Promise<void> {
+  if (!isTauriRuntime()) return;
+  await invoke("open_local_llm_dir");
+}
+
+export async function cancelLocalLlmDownload(keepPart = true): Promise<boolean> {
+  if (!isTauriRuntime()) return true;
+  return invoke<boolean>("cancel_local_llm_download", { keepPart });
+}
+
+export async function getStorageOverview(): Promise<StorageOverview> {
+  if (!isTauriRuntime()) {
+    return {
+      modelDirPath: "F:\\FolioModels",
+      modelDirFreeBytes: 64 * 1024 ** 3,
+      modelDirTotalBytes: 256 * 1024 ** 3,
+      appDataPath: "F:\\FolioData",
+      appDataFreeBytes: 64 * 1024 ** 3,
+      appDataTotalBytes: 256 * 1024 ** 3,
+      modelsBytes: 3_270_983_104,
+      partsBytes: 0,
+      enginesBytes: 26_000_000,
+      docCacheBytes: 4_200_000,
+      sqliteDbBytes: 180_000,
+      totalFolioBytes: 3_301_363_104,
+      items: [
+        {
+          id: "qwen4-9b",
+          kind: "preset",
+          name: "Qwen4 9B 轻量版",
+          sizeBytes: 3_270_983_104,
+          path: "F:\\FolioModels\\Qwen4-9B-Preview.gguf",
+          running: false,
+          deletable: true,
+        },
+        {
+          id: "doc-temp-cache",
+          kind: "doc_cache",
+          name: "文档临时文件与预览缓存",
+          sizeBytes: 4_200_000,
+          path: "F:\\FolioData",
+          running: false,
+          deletable: true,
+        },
+      ],
+    };
+  }
+  return invoke<StorageOverview>("get_storage_overview");
+}
+
+export async function deleteLocalLlmItem(
+  kind: "preset" | "part" | "custom" | "all",
+  id?: string
+): Promise<DeleteLocalLlmResult> {
+  if (!isTauriRuntime()) {
+    const overview = await getStorageOverview();
+    return {
+      status: { installed: false, running: false, cachedModels: [], message: "已清理（演示模式）" },
+      overview,
+      fallbackToFree: false,
+      freedBytes: 0,
+    };
+  }
+  return invoke<DeleteLocalLlmResult>("delete_local_llm_item", { kind, id: id ?? null });
+}
+
+export async function clearDocTempCache(): Promise<StorageOverview> {
+  if (!isTauriRuntime()) return getStorageOverview();
+  return invoke<StorageOverview>("clear_doc_temp_cache");
 }
 
 export async function subscribeLocalLlmEvents(

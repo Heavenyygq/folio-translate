@@ -112,6 +112,9 @@ class MainActivity : TauriActivity() {{
   override fun onCreate(savedInstanceState: Bundle?) {{
     try {{
       Os.setenv("FOLIO_ANDROID_NATIVE_LIB_DIR", applicationInfo.nativeLibraryDir, true)
+      getExternalFilesDir(null)?.absolutePath?.let {{ extPath ->
+        Os.setenv("FOLIO_ANDROID_EXTERNAL_FILES_DIR", extPath, true)
+      }}
     }} catch (_: Throwable) {{}}
     enableEdgeToEdge(
       statusBarStyle = SystemBarStyle.auto(Color.TRANSPARENT, Color.TRANSPARENT),
