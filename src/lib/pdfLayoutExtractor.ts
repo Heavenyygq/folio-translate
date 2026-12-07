@@ -321,10 +321,11 @@ export async function extractPdfLayoutSegments(
   });
   const pdf = await loadingTask.promise;
   try {
-    const allSegments: BilingualSegment[] = [];
     const total = Math.min(pdf.numPages, maxPages);
+    const pageResults: BilingualSegment[][] = new Array(total);
+    const BATCH_SIZE = 6;
 
-    for (let pageNum = 1; pageNum <= total; pageNum += 1) {
+    const extractSinglePage = async (pageNum: number): Promise<BilingualSegment[]> => {
       const page = await pdf.getPage(pageNum);
       const viewport = page.getViewport({ scale: 1.0 });
       const content = await page.getTextContent();
@@ -362,21 +363,39 @@ export async function extractPdfLayoutSegments(
         fontSizes.push(fontHeight);
       }
 
-      if (spans.length === 0) continue;
+      if (spans.length === 0) return [];
       fontSizes.sort((a, b) => a - b);
       const medianFontSize = fontSizes[Math.floor(fontSizes.length / 2)] || 10.5;
       const lines = buildLinesFromSpans(spans, viewport.width);
       const columns = orderLinesByColumns(lines, viewport.width);
-      const pageBlocks = groupLinesIntoBlocks(
+      return groupLinesIntoBlocks(
         columns,
         pageNum - 1,
         viewport.width,
         viewport.height,
         medianFontSize
       );
-      allSegments.push(...pageBlocks);
+    };
+
+    for (let start = 1; start <= total; start += BATCH_SIZE) {
+      const end = Math.min(total, start + BATCH_SIZE - 1);
+      const jobs: Promise<void>[] = [];
+      for (let pageNum = start; pageNum <= end; pageNum += 1) {
+        jobs.push(
+          extractSinglePage(pageNum).then((blocks) => {
+            pageResults[pageNum - 1] = blocks;
+          })
+        );
+      }
+      await Promise.all(jobs);
     }
 
+    const allSegments: BilingualSegment[] = [];
+    for (const blocks of pageResults) {
+      if (blocks && blocks.length > 0) {
+        allSegments.push(...blocks);
+      }
+    }
     return allSegments;
   } finally {
     await pdf.destroy().catch(() => {});

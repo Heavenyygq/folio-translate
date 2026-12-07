@@ -11,6 +11,39 @@ pdfjsLib.GlobalWorkerOptions.workerSrc = new URL(
   import.meta.url
 ).toString();
 
+// Bounded LRU byte cache (avoids repeated multi-MB Tauri IPC reads when toggling views/layouts)
+const PDF_BYTES_CACHE = new Map<string, Uint8Array>();
+const MAX_PDF_CACHE_ENTRIES = 6;
+const MAX_PDF_CACHE_BYTES = 36 * 1024 * 1024;
+let pdfCacheTotalBytes = 0;
+
+async function readPdfBytesCached(path: string): Promise<Uint8Array> {
+  const hit = PDF_BYTES_CACHE.get(path);
+  if (hit) {
+    // Refresh LRU order
+    PDF_BYTES_CACHE.delete(path);
+    PDF_BYTES_CACHE.set(path, hit);
+    return hit.slice();
+  }
+  const fresh = await readBinaryFile(path);
+  if (fresh.byteLength <= MAX_PDF_CACHE_BYTES / 2) {
+    while (
+      PDF_BYTES_CACHE.size >= MAX_PDF_CACHE_ENTRIES ||
+      pdfCacheTotalBytes + fresh.byteLength > MAX_PDF_CACHE_BYTES
+    ) {
+      const oldestKey = PDF_BYTES_CACHE.keys().next().value;
+      if (!oldestKey) break;
+      const evicted = PDF_BYTES_CACHE.get(oldestKey);
+      if (evicted) pdfCacheTotalBytes -= evicted.byteLength;
+      PDF_BYTES_CACHE.delete(oldestKey);
+    }
+    PDF_BYTES_CACHE.set(path, fresh);
+    pdfCacheTotalBytes += fresh.byteLength;
+    return fresh.slice();
+  }
+  return fresh;
+}
+
 interface PdfPageSlotProps {
   pdf: PDFDocumentProxy;
   pageNumber: number;
@@ -175,8 +208,15 @@ export function PdfPreview({
   const [defaultAspect, setDefaultAspect] = useState(1.414);
   const [containerWidth, setContainerWidth] = useState(compact ? 360 : 820);
   const [zoomFactor, setZoomFactor] = useState(1.0);
+  const [renderZoom, setRenderZoom] = useState(1.0);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (zoomFactor === renderZoom) return;
+    const t = window.setTimeout(() => setRenderZoom(zoomFactor), 110);
+    return () => window.clearTimeout(t);
+  }, [zoomFactor, renderZoom]);
 
   useEffect(() => {
     const el = scrollWrapRef.current;
@@ -202,7 +242,7 @@ export function PdfPreview({
       setError(null);
       setPdfDoc(null);
       try {
-        const bytes = await readBinaryFile(previewPath);
+        const bytes = await readPdfBytesCached(previewPath);
         if (cancelled) return;
         const task = pdfjsLib.getDocument({
           data: bytes,
@@ -251,7 +291,7 @@ export function PdfPreview({
   const baseFitWidth = compact
     ? Math.max(240, containerWidth - 16)
     : Math.min(Math.max(360, containerWidth - 28), 960);
-  const targetWidth = Math.round(baseFitWidth * zoomFactor);
+  const targetWidth = Math.round(baseFitWidth * renderZoom);
 
   return (
     <div className="flex h-full flex-col">

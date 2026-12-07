@@ -503,44 +503,169 @@ async fn translate_document(
     progress.message = format!("已解析 {total_segments} 段，正在检查本地译文缓存...");
     emit_progress(app, progress);
 
-    let mut pending = Vec::new();
+    // 1. Single-transaction batch SQLite lookup + intra-document deduplication
+    let mut key_order: Vec<Option<String>> = Vec::with_capacity(segments.len());
+    let mut lookup_keys: Vec<String> = Vec::new();
+    let mut lookup_positions: Vec<usize> = Vec::new();
+
+    for (index, segment) in segments.iter().enumerate() {
+        if config.enable_cache {
+            let key = crate::cache::Cache::key(
+                provider,
+                &artifact.model,
+                &artifact.source_lang,
+                &artifact.target_lang,
+                &segment.source_text,
+            )?;
+            lookup_keys.push(key.clone());
+            lookup_positions.push(index);
+            key_order.push(Some(key));
+        } else {
+            key_order.push(None);
+        }
+    }
+
+    let cached_hits = if config.enable_cache && !lookup_keys.is_empty() {
+        state.cache.get_cached_batch(&lookup_keys)?
+    } else {
+        Vec::new()
+    };
+
+    let mut hit_by_index: Vec<Option<String>> = vec![None; segments.len()];
+    for (pos, hit) in lookup_positions.into_iter().zip(cached_hits.into_iter()) {
+        hit_by_index[pos] = hit;
+    }
+
+    // Group identical uncached segments so duplicate headers/footers/labels translate ONCE.
+    let mut dedup_groups: Vec<(String, Option<String>, Vec<usize>)> = Vec::new();
+    let mut dedup_map: HashMap<String, usize> = HashMap::new();
+
     for (index, segment) in segments.iter_mut().enumerate() {
         if cancellation.is_cancelled() {
             return Err(AppError::Cancelled);
         }
-        let request = TextTranslateRequest {
-            text: segment.source_text.clone(),
-            source_lang: artifact.source_lang.clone(),
-            target_lang: artifact.target_lang.clone(),
-            provider: Some(provider),
-            glossary: None,
-        };
-        match lookup_translation(state, &config, provider, &artifact.model, &request)? {
-            CachedTranslation::Ready(text, cached) => {
-                complete_segment(app, progress, segment, text, cached);
-            }
-            CachedTranslation::Pending(cache_key) => pending.push((index, request, cache_key)),
+        if segment.source_text.trim().is_empty() {
+            complete_segment(app, progress, segment, segment.source_text.clone(), false);
+            continue;
+        }
+        if let Some(hit) = hit_by_index[index].take() {
+            complete_segment(app, progress, segment, hit, true);
+            continue;
+        }
+        let dedup_key = key_order[index]
+            .clone()
+            .unwrap_or_else(|| segment.source_text.clone());
+        if let Some(&group_idx) = dedup_map.get(&dedup_key) {
+            dedup_groups[group_idx].2.push(index);
+        } else {
+            let group_idx = dedup_groups.len();
+            dedup_map.insert(dedup_key, group_idx);
+            dedup_groups.push((segment.source_text.clone(), key_order[index].clone(), vec![index]));
         }
     }
 
-    let rate_limited = provider != ProviderKind::LocalOpenai;
-    let concurrency = if rate_limited {
-        config.rate_limit.max_concurrency.clamp(1, 6)
-    } else {
-        1
+    // 2. Smart multi-segment batching (amortizes RTT, rate-limiter intervals & LLM prompt prefill 5x-20x)
+    let (max_batch_items, max_batch_chars) = match provider {
+        ProviderKind::FreeBuiltin => (20usize, 4_200usize),
+        ProviderKind::LocalOpenai => (5usize, 1_200usize),
+        ProviderKind::OfflineTiny => (1usize, 800usize),
+        _ => (8usize, 2_400usize),
+    };
+    let mut batches: Vec<Vec<(String, Option<String>, Vec<usize>)>> = Vec::new();
+    let mut cur_batch: Vec<(String, Option<String>, Vec<usize>)> = Vec::new();
+    let mut cur_chars = 0usize;
+    for item in dedup_groups {
+        let len = item.0.chars().count();
+        if !cur_batch.is_empty()
+            && (cur_batch.len() >= max_batch_items || cur_chars + len > max_batch_chars)
+        {
+            batches.push(std::mem::take(&mut cur_batch));
+            cur_chars = 0;
+        }
+        cur_chars += len;
+        cur_batch.push(item);
+    }
+    if !cur_batch.is_empty() {
+        batches.push(cur_batch);
+    }
+
+    let rate_limited = !matches!(provider, ProviderKind::LocalOpenai | ProviderKind::FreeBuiltin);
+    let concurrency = match provider {
+        ProviderKind::LocalOpenai => 1,
+        ProviderKind::FreeBuiltin => 4,
+        _ => config.rate_limit.max_concurrency.clamp(2, 6),
     };
     let config = &config;
-    let mut translations = stream::iter(pending)
-        .map(|(index, request, cache_key)| async move {
-            let text = translate_uncached(
-                state, config, provider, &request, cache_key, rate_limited,
-            ).await?;
-            Ok::<_, AppError>((index, text))
+    let source_lang_owned = artifact.source_lang.clone();
+    let target_lang_owned = artifact.target_lang.clone();
+    let source_lang = source_lang_owned.as_str();
+    let target_lang = target_lang_owned.as_str();
+    let mut translations = stream::iter(batches)
+        .map(|batch| async move {
+            let texts: Vec<String> = batch.iter().map(|(t, _, _)| t.clone()).collect();
+            let batch_attempt = if texts.len() > 1 {
+                let _permit = if rate_limited {
+                    let limiter = state.rate_limiter.lock().map_err(|_| AppError::State)?.clone();
+                    Some(limiter.acquire().await?)
+                } else {
+                    None
+                };
+                let store = state.config.read().await;
+                state
+                    .provider_client
+                    .translate_batch(config, &store, provider, &texts, source_lang, target_lang)
+                    .await
+                    .ok()
+                    .flatten()
+                    .map(|(out, _)| out)
+            } else {
+                None
+            };
+
+            let resolved: Vec<String> = match batch_attempt {
+                Some(out) if out.len() == batch.len() => out,
+                _ => {
+                    let mut fallback = Vec::with_capacity(batch.len());
+                    for (text, _, _) in &batch {
+                        let req = TextTranslateRequest {
+                            text: text.clone(),
+                            source_lang: source_lang.to_owned(),
+                            target_lang: target_lang.to_owned(),
+                            provider: Some(provider),
+                            glossary: None,
+                        };
+                        let translated = translate_uncached(
+                            state, config, provider, &req, None, rate_limited,
+                        )
+                        .await?;
+                        fallback.push(translated);
+                    }
+                    fallback
+                }
+            };
+
+            let mut to_cache: Vec<(String, String)> = Vec::new();
+            let mut results: Vec<(Vec<usize>, String)> = Vec::with_capacity(batch.len());
+            for ((_, cache_key, indices), translated) in batch.into_iter().zip(resolved.into_iter()) {
+                if let Some(key) = cache_key {
+                    to_cache.push((key, translated.clone()));
+                }
+                results.push((indices, translated));
+            }
+            if !to_cache.is_empty() {
+                let _ = state.cache.put_cached_batch(&to_cache);
+            }
+            Ok::<_, AppError>(results)
         })
         .buffer_unordered(concurrency);
-    while let Some(result) = translations.next().await {
-        let (index, text) = result?;
-        complete_segment(app, progress, &mut segments[index], text, false);
+
+    while let Some(batch_res) = translations.next().await {
+        let items = batch_res?;
+        for (indices, text) in items {
+            for idx in indices {
+                complete_segment(app, progress, &mut segments[idx], text.clone(), false);
+            }
+        }
     }
 
     artifact.cache_hits = progress.cache_hits;
@@ -708,6 +833,33 @@ pub async fn compose_preview(state: State<'_, AppState>, req: ComposeLayoutReque
     let output_dir = state.app_data_dir.join("previews");
     tokio::task::spawn_blocking(move || {
         let artifact = cache.load_artifact(&req.job_id)?;
+        let format = artifact.meta.format;
+        let cached_path = output_dir.join(format!(
+            "preview-{}-{}-{}.{}",
+            hex::encode(artifact.job_id.as_bytes()),
+            req.layout_mode.name(),
+            req.order.name(),
+            format.extension()
+        ));
+        if let Ok(meta) = fs::metadata(&cached_path) {
+            if meta.is_file() && meta.len() > 0 {
+                let rendered_markdown = if matches!(format, DocumentFormat::Md | DocumentFormat::Image) {
+                    fs::read_to_string(&cached_path).ok()
+                } else {
+                    None
+                };
+                return Ok(ComposedOutput {
+                    job_id: artifact.job_id,
+                    format,
+                    layout_mode: req.layout_mode,
+                    order: req.order,
+                    preview_path: cached_path.to_string_lossy().into_owned(),
+                    mime_type: format.mime_type().to_owned(),
+                    byte_size: meta.len(),
+                    rendered_markdown,
+                });
+            }
+        }
         documents::compose_document(&artifact, req.layout_mode, req.order, &output_dir)
     }).await?
 }

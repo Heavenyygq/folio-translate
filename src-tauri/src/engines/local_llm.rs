@@ -45,8 +45,13 @@ const PLATFORM_NOTICE: Option<&str> = if cfg!(any(
 };
 const DOMESTIC: &str = "国内通道";
 const OVERSEAS: &str = "海外通道";
-const ENGINE_STAMP_FILE: &str = ".folio-engine-qwen4";
+const ENGINE_STAMP_FILE: &str = ".folio-engine-qwen4-accel";
 const RELEASES_URL: &str = "https://api.github.com/repos/ggml-org/llama.cpp/releases?per_page=10";
+const WIN_VULKAN_FALLBACK: Download<'static> = Download {
+    url: "https://github.com/ggml-org/llama.cpp/releases/download/b13042/llama-b13042-bin-win-vulkan-x64.zip",
+    size: 38_685_381,
+    sha: "bb8a4bcdecd8604094cfdb2724c9d0007a041e494e1e04c3a3d3da08f17d4c5b",
+};
 const FALLBACK_ENGINE: Download<'static> = if cfg!(all(target_os = "macos", target_arch = "aarch64")) {
     Download {
         url: "https://github.com/ggml-org/llama.cpp/releases/download/b13042/llama-b13042-bin-macos-arm64.tar.gz",
@@ -66,6 +71,17 @@ const FALLBACK_ENGINE: Download<'static> = if cfg!(all(target_os = "macos", targ
         sha: "ca1ac52cbd28028a377774d413c62c3c7c84a85bed4e82436c54f5c93a183b25",
     }
 };
+
+fn has_windows_vulkan() -> bool {
+    #[cfg(windows)]
+    {
+        Path::new(r"C:\Windows\System32\vulkan-1.dll").is_file()
+    }
+    #[cfg(not(windows))]
+    {
+        false
+    }
+}
 
 #[cfg(all(target_os = "windows", target_arch = "x86_64", target_env = "msvc"))]
 const RUNTIME_DLLS: &[(&str, &[u8])] = include!(concat!(env!("OUT_DIR"), "/llama_runtime.rs"));
@@ -1146,10 +1162,13 @@ async fn find_engine(client: &Client) -> Option<Asset> {
         .flat_map(|release| release.assets)
         .find(|asset| {
             let name = asset.name.as_str();
+            let prefer_vulkan = has_windows_vulkan();
             let matches_platform = if cfg!(all(target_os = "macos", target_arch = "aarch64")) {
                 name.ends_with("-bin-macos-arm64.zip") || name.ends_with("-bin-macos-arm64.tar.gz")
             } else if cfg!(target_os = "macos") {
                 name.ends_with("-bin-macos-x64.zip") || name.ends_with("-bin-macos-x64.tar.gz")
+            } else if prefer_vulkan {
+                name.ends_with("-bin-win-vulkan-x64.zip")
             } else {
                 name.ends_with("-bin-win-cpu-x64.zip")
             };
@@ -1189,7 +1208,11 @@ fn engine_installed(bin: &Path) -> bool {
 async fn install_engine(app: &AppHandle, client: &Client, root: &Path) -> Result<(), String> {
     progress(app, "engine", 0.0, 0, 0, "正在准备下载推理引擎");
     let latest = find_engine(client).await;
-    let fallback = FALLBACK_ENGINE;
+    let fallback = if cfg!(windows) && has_windows_vulkan() {
+        WIN_VULKAN_FALLBACK
+    } else {
+        FALLBACK_ENGINE
+    };
     let download = latest
         .as_ref()
         .and_then(|asset| {
@@ -1742,11 +1765,27 @@ fn start_server_for_path(
                 "256",
                 "--ubatch-size",
                 "128",
+                "--flash-attn",
+                "auto",
                 "--cache-type-k",
                 "q8_0",
                 "--cache-type-v",
                 "q8_0",
             ]);
+    } else {
+        command.args([
+            "--flash-attn",
+            "auto",
+            "--cache-type-k",
+            "q8_0",
+            "--cache-type-v",
+            "q8_0",
+            "--parallel",
+            "2",
+        ]);
+        if cfg!(target_os = "macos") || has_windows_vulkan() {
+            command.args(["--n-gpu-layers", "99"]);
+        }
     }
     if use_jinja {
         command.arg("--jinja");

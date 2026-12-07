@@ -1,5 +1,6 @@
 use std::{
-    collections::BTreeMap,
+    collections::{BTreeMap, HashMap},
+    sync::Mutex,
     time::{Duration, Instant},
 };
 
@@ -18,9 +19,16 @@ use crate::{
     oauth::jwt_claims,
 };
 
-#[derive(Default)]
 pub struct TranslationProviderClient {
     http: Client,
+    edge_token: tokio::sync::Mutex<Option<(String, Instant)>>,
+    channel_cooldowns: Mutex<HashMap<&'static str, Instant>>,
+}
+
+impl Default for TranslationProviderClient {
+    fn default() -> Self {
+        Self::new()
+    }
 }
 
 #[derive(Deserialize)]
@@ -31,7 +39,47 @@ struct ImageText {
 
 impl TranslationProviderClient {
     pub fn new() -> Self {
-        Self::default()
+        let http = Client::builder()
+            .pool_max_idle_per_host(16)
+            .pool_idle_timeout(Duration::from_secs(90))
+            .tcp_nodelay(true)
+            .connect_timeout(Duration::from_secs(10))
+            .build()
+            .unwrap_or_default();
+        Self::with_http(http)
+    }
+
+    pub fn with_http(http: Client) -> Self {
+        Self {
+            http,
+            edge_token: tokio::sync::Mutex::new(None),
+            channel_cooldowns: Mutex::new(HashMap::new()),
+        }
+    }
+
+    fn is_channel_cooling_down(&self, ch: &'static str) -> bool {
+        let Ok(mut map) = self.channel_cooldowns.lock() else {
+            return false;
+        };
+        if let Some(&until) = map.get(ch) {
+            if Instant::now() < until {
+                return true;
+            }
+            map.remove(ch);
+        }
+        false
+    }
+
+    fn mark_channel_failed(&self, ch: &'static str) {
+        if let Ok(mut map) = self.channel_cooldowns.lock() {
+            map.insert(ch, Instant::now() + Duration::from_secs(180));
+        }
+    }
+
+    fn clear_channel_failure(&self, ch: &'static str) {
+        if let Ok(mut map) = self.channel_cooldowns.lock() {
+            map.remove(ch);
+        }
     }
 
     pub fn http(&self) -> &Client {
@@ -315,6 +363,89 @@ impl TranslationProviderClient {
         self.complete_chat(config, config_store, provider, &instructions, text).await
     }
 
+    /// Translates multiple independent segments in a single network / inference round-trip.
+    /// Returns `Ok(Some(translations))` only when every single segment is cleanly aligned 1:1;
+    /// returns `Ok(None)` if the provider output cannot be aligned 100%, letting the caller fall back per-segment.
+    pub async fn translate_batch(
+        &self,
+        config: &AppConfig,
+        config_store: &ConfigStore,
+        provider: ProviderKind,
+        texts: &[String],
+        source_lang: &str,
+        target_lang: &str,
+    ) -> Result<Option<(Vec<String>, String)>> {
+        if texts.is_empty() {
+            return Ok(Some((Vec::new(), Self::resolve_model(config, provider))));
+        }
+        if texts.len() == 1 {
+            let (translated, model) = self
+                .translate_text(config, config_store, provider, &texts[0], source_lang, target_lang, None)
+                .await?;
+            return Ok(Some((vec![translated], model)));
+        }
+
+        let model = Self::resolve_model(config, provider);
+        if provider == ProviderKind::FreeBuiltin {
+            let ch = model.trim().to_ascii_lowercase();
+            if ch == "edge" || ch == "auto" || ch.is_empty() {
+                if !self.is_channel_cooling_down("edge") {
+                    match self.translate_via_edge_batch(texts, source_lang, target_lang).await {
+                        Ok(out) if out.len() == texts.len() => {
+                            self.clear_channel_failure("edge");
+                            return Ok(Some((out, format!("free:{model}"))));
+                        }
+                        Err(_) if ch == "auto" || ch.is_empty() => {
+                            self.mark_channel_failed("edge");
+                        }
+                        Err(err) => return Err(err),
+                        _ => {}
+                    }
+                }
+            }
+            if ch == "google" || ch == "auto" || ch.is_empty() {
+                // Google free endpoint supports fast batching via rare sentinel separator.
+                if !self.is_channel_cooling_down("google") {
+                    if let Some(out) = self.translate_via_google_batch(texts, source_lang, target_lang).await {
+                        self.clear_channel_failure("google");
+                        return Ok(Some((out, format!("free:{model}"))));
+                    }
+                }
+            }
+            return Ok(None);
+        }
+
+        if provider == ProviderKind::OfflineTiny {
+            return Ok(None);
+        }
+
+        // Pack segments with unambiguous index wrappers so LLMs gain cross-paragraph context
+        // while amortizing system-prompt prefill and HTTP latency by 5x-10x.
+        let source = if source_lang.eq_ignore_ascii_case("auto") {
+            "the detected source language"
+        } else {
+            source_lang
+        };
+        let instructions = format!(
+            "Translate each tagged segment from {source} into {target_lang}. \
+             Preserve exact formatting, placeholders, and technical accuracy. \
+             Keep every wrapper tag [[FOLIO_SEG_i]]...[[/FOLIO_SEG_i]] intact in exact order with the same indices. \
+             Return ONLY the tagged translations without extra commentary."
+        );
+        let mut packed = String::with_capacity(texts.iter().map(|s| s.len() + 36).sum());
+        for (i, text) in texts.iter().enumerate() {
+            if i > 0 {
+                packed.push('\n');
+            }
+            packed.push_str(&format!("[[FOLIO_SEG_{i}]]\n{text}\n[[/FOLIO_SEG_{i}]]"));
+        }
+
+        let (raw, resolved_model) = self
+            .complete_chat(config, config_store, provider, &instructions, &packed)
+            .await?;
+        Ok(parse_batched_segments(&raw, texts.len()).map(|parsed| (parsed, resolved_model)))
+    }
+
     pub async fn complete_chat(
         &self,
         config: &AppConfig,
@@ -425,15 +556,23 @@ impl TranslationProviderClient {
         target_lang: &str,
         channel: &str,
     ) -> Result<String> {
-        let channels: Vec<&str> = match channel.trim().to_ascii_lowercase().as_str() {
+        let explicit = channel.trim().to_ascii_lowercase();
+        let channels: Vec<&'static str> = match explicit.as_str() {
             "llm" => vec!["llm"],
             "edge" => vec!["edge"],
             "google" => vec!["google"],
             "mymemory" => vec!["mymemory"],
-            _ => vec!["llm", "edge", "google", "mymemory"],
+            // In auto mode, prefer fast neural MT channels (Edge -> Google) before slower Pollinations/MyMemory
+            _ => vec!["edge", "google", "llm", "mymemory"],
         };
+        let is_auto = !matches!(explicit.as_str(), "llm" | "edge" | "google" | "mymemory");
         let mut last_err: Option<AppError> = None;
+        let mut skipped_cooling: Vec<&'static str> = Vec::new();
         for ch in channels {
+            if is_auto && self.is_channel_cooling_down(ch) {
+                skipped_cooling.push(ch);
+                continue;
+            }
             let attempt = match ch {
                 "llm" => self.translate_via_llm(text, source_lang, target_lang).await,
                 "edge" => self.translate_via_edge(text, source_lang, target_lang).await,
@@ -442,9 +581,38 @@ impl TranslationProviderClient {
                 _ => continue,
             };
             match attempt {
-                Ok(out) if !out.trim().is_empty() => return Ok(out),
-                Ok(_) => last_err = Some(provider_error(format!("Free channel '{ch}' returned empty text."))),
-                Err(err) => last_err = Some(err),
+                Ok(out) if !out.trim().is_empty() => {
+                    self.clear_channel_failure(ch);
+                    return Ok(out);
+                }
+                Ok(_) => {
+                    if is_auto {
+                        self.mark_channel_failed(ch);
+                    }
+                    last_err = Some(provider_error(format!("Free channel '{ch}' returned empty text.")));
+                }
+                Err(err) => {
+                    if is_auto {
+                        self.mark_channel_failed(ch);
+                    }
+                    last_err = Some(err);
+                }
+            }
+        }
+        // If all non-cooling channels failed, try cooled-down channels once as last resort
+        for ch in skipped_cooling {
+            let attempt = match ch {
+                "llm" => self.translate_via_llm(text, source_lang, target_lang).await,
+                "edge" => self.translate_via_edge(text, source_lang, target_lang).await,
+                "google" => self.translate_via_google(text, source_lang, target_lang).await,
+                "mymemory" => self.translate_via_mymemory(text, source_lang, target_lang).await,
+                _ => continue,
+            };
+            if let Ok(out) = attempt {
+                if !out.trim().is_empty() {
+                    self.clear_channel_failure(ch);
+                    return Ok(out);
+                }
             }
         }
         Err(last_err.unwrap_or_else(|| provider_error("All built-in free translation channels failed.")))
@@ -489,12 +657,20 @@ impl TranslationProviderClient {
             .ok_or_else(|| provider_error("Pollinations returned no translation."))
     }
 
-    async fn translate_via_edge(&self, text: &str, source_lang: &str, target_lang: &str) -> Result<String> {
+    async fn fetch_edge_token(&self, force_refresh: bool) -> Result<String> {
+        let mut guard = self.edge_token.lock().await;
+        if !force_refresh {
+            if let Some((ref token, fetched_at)) = *guard {
+                if fetched_at.elapsed() < Duration::from_secs(480) {
+                    return Ok(token.clone());
+                }
+            }
+        }
         let token = self
             .http
             .get("https://edge.microsoft.com/translate/auth")
             .header("User-Agent", "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Edg/126.0.0.0")
-            .timeout(Duration::from_secs(12))
+            .timeout(Duration::from_secs(10))
             .send()
             .await
             .and_then(Response::error_for_status)
@@ -502,7 +678,17 @@ impl TranslationProviderClient {
             .text()
             .await
             .map_err(request_error)?;
+        let trimmed = token.trim().to_owned();
+        *guard = Some((trimmed.clone(), Instant::now()));
+        Ok(trimmed)
+    }
 
+    async fn translate_via_edge_batch(
+        &self,
+        texts: &[String],
+        source_lang: &str,
+        target_lang: &str,
+    ) -> Result<Vec<String>> {
         let to = map_edge_lang(target_lang);
         let mut url = url::Url::parse("https://api-edge.cognitive.microsofttranslator.com/translate")
             .expect("valid edge translate url");
@@ -514,29 +700,91 @@ impl TranslationProviderClient {
                 pairs.append_pair("from", map_edge_lang(source_lang));
             }
         }
-        let resp: Value = self
+        let payload: Vec<Value> = texts.iter().map(|t| json!({ "Text": t })).collect();
+        let mut token = self.fetch_edge_token(false).await?;
+        let mut response = self
             .http
-            .post(url)
-            .bearer_auth(token.trim())
-            .json(&json!([{ "Text": text }]))
+            .post(url.clone())
+            .bearer_auth(&token)
+            .json(&payload)
             .timeout(Duration::from_secs(20))
             .send()
             .await
-            .and_then(Response::error_for_status)
+            .map_err(request_error)?;
+
+        if matches!(response.status(), StatusCode::UNAUTHORIZED | StatusCode::FORBIDDEN) {
+            token = self.fetch_edge_token(true).await?;
+            response = self
+                .http
+                .post(url)
+                .bearer_auth(&token)
+                .json(&payload)
+                .timeout(Duration::from_secs(20))
+                .send()
+                .await
+                .map_err(request_error)?;
+        }
+
+        let resp: Value = response
+            .error_for_status()
             .map_err(request_error)?
             .json()
             .await
             .map_err(request_error)?;
-
-        let translated = resp
-            .pointer("/0/translations/0/text")
-            .and_then(Value::as_str)
-            .unwrap_or_default()
-            .to_owned();
-        if translated.trim().is_empty() {
-            return Err(provider_error("Edge free translator returned no text."));
+        let arr = resp
+            .as_array()
+            .ok_or_else(|| provider_error("Edge batch translator returned unexpected payload."))?;
+        if arr.len() != texts.len() {
+            return Err(provider_error("Edge batch translator count mismatch."));
         }
-        Ok(translated)
+        let mut out = Vec::with_capacity(texts.len());
+        for item in arr {
+            let translated = item
+                .pointer("/translations/0/text")
+                .and_then(Value::as_str)
+                .unwrap_or_default()
+                .to_owned();
+            if translated.trim().is_empty() {
+                return Err(provider_error("Edge batch translator returned empty item."));
+            }
+            out.push(translated);
+        }
+        Ok(out)
+    }
+
+    async fn translate_via_google_batch(
+        &self,
+        texts: &[String],
+        source_lang: &str,
+        target_lang: &str,
+    ) -> Option<Vec<String>> {
+        // Only batch short-to-medium payloads cleanly under Google GET URL limits
+        const SEP: &str = "\n⟦FOLIO_BRK⟧\n";
+        let total_chars: usize = texts.iter().map(|t| t.len()).sum();
+        if total_chars > 2_400 || texts.iter().any(|t| t.contains("FOLIO_BRK")) {
+            return None;
+        }
+        let joined = texts.join(SEP);
+        let translated = self.translate_via_google(&joined, source_lang, target_lang).await.ok()?;
+        let parts: Vec<String> = translated
+            .split("⟦FOLIO_BRK⟧")
+            .map(|p| p.trim().to_owned())
+            .collect();
+        if parts.len() == texts.len() && parts.iter().all(|p| !p.is_empty()) {
+            Some(parts)
+        } else {
+            None
+        }
+    }
+
+    async fn translate_via_edge(&self, text: &str, source_lang: &str, target_lang: &str) -> Result<String> {
+        let mut results = self
+            .translate_via_edge_batch(&[text.to_owned()], source_lang, target_lang)
+            .await?;
+        results
+            .pop()
+            .filter(|s| !s.trim().is_empty())
+            .ok_or_else(|| provider_error("Edge free translator returned no text."))
     }
 
     async fn translate_via_google(&self, text: &str, source_lang: &str, target_lang: &str) -> Result<String> {
@@ -954,6 +1202,27 @@ fn read_chatgpt_stream(stream: &str) -> Result<String> {
     Err(provider_error("ChatGPT closed the response before completing the translation."))
 }
 
+fn parse_batched_segments(raw: &str, expected: usize) -> Option<Vec<String>> {
+    let mut out = Vec::with_capacity(expected);
+    let mut cursor = 0usize;
+    for i in 0..expected {
+        let open = format!("[[FOLIO_SEG_{i}]]");
+        let close = format!("[[/FOLIO_SEG_{i}]]");
+        let rest = raw.get(cursor..)?;
+        let start_rel = rest.find(&open)?;
+        let content_start = cursor + start_rel + open.len();
+        let after_open = raw.get(content_start..)?;
+        let end_rel = after_open.find(&close)?;
+        let content = after_open.get(..end_rel)?.trim();
+        if content.is_empty() {
+            return None;
+        }
+        out.push(content.to_owned());
+        cursor = content_start + end_rel + close.len();
+    }
+    Some(out)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1015,7 +1284,7 @@ mod tests {
             }
         });
 
-        let client = TranslationProviderClient { http: Client::builder().no_proxy().build().unwrap() };
+        let client = TranslationProviderClient::with_http(Client::builder().no_proxy().build().unwrap());
         tokio::time::timeout(Duration::from_secs(5), async {
             for image_base64 in [uri, data] {
                 let result = client.translate_image(&config, None, ImageTranslateRequest {
@@ -1177,5 +1446,18 @@ mod tests {
             assert_eq!(response.status(), StatusCode::OK);
             server.await.unwrap();
         }
+    }
+
+    #[test]
+    fn parses_tagged_batch_segments_strictly() {
+        let ok = "[[FOLIO_SEG_0]]\n第一段\n[[/FOLIO_SEG_0]]\n[[FOLIO_SEG_1]]\n第二段\n含换行\n[[/FOLIO_SEG_1]]";
+        assert_eq!(
+            parse_batched_segments(ok, 2),
+            Some(vec!["第一段".into(), "第二段\n含换行".into()])
+        );
+        // Missing tag -> None so caller safely falls back per-segment with zero quality loss
+        assert_eq!(parse_batched_segments("[[FOLIO_SEG_0]]第一段[[/FOLIO_SEG_0]]", 2), None);
+        // Empty translation -> None
+        assert_eq!(parse_batched_segments("[[FOLIO_SEG_0]]   [[/FOLIO_SEG_0]]", 1), None);
     }
 }

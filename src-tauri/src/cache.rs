@@ -19,6 +19,10 @@ impl Cache {
         db.busy_timeout(Duration::from_secs(5))?;
         db.execute_batch(
             "PRAGMA journal_mode = WAL;
+             PRAGMA synchronous = NORMAL;
+             PRAGMA temp_store = MEMORY;
+             PRAGMA cache_size = -16384;
+             PRAGMA mmap_size = 134217728;
              CREATE TABLE IF NOT EXISTS translation_cache (
                  cache_key TEXT PRIMARY KEY,
                  translated_text TEXT NOT NULL,
@@ -40,21 +44,61 @@ impl Cache {
 
     pub fn get_cached(&self, key: &str) -> Result<Option<String>> {
         let db = self.db.lock().map_err(|_| AppError::State)?;
-        let value = db.query_row(
+        let mut stmt = db.prepare_cached(
             "UPDATE translation_cache SET hit_count = hit_count + 1
              WHERE cache_key = ?1 RETURNING translated_text",
-            [key],
-            |row| row.get(0),
-        ).optional()?;
+        )?;
+        let value = stmt.query_row([key], |row| row.get(0)).optional()?;
         Ok(value)
     }
 
+    pub fn get_cached_batch(&self, keys: &[String]) -> Result<Vec<Option<String>>> {
+        if keys.is_empty() {
+            return Ok(Vec::new());
+        }
+        let mut db = self.db.lock().map_err(|_| AppError::State)?;
+        let tx = db.transaction()?;
+        let mut results = Vec::with_capacity(keys.len());
+        {
+            let mut stmt = tx.prepare_cached(
+                "UPDATE translation_cache SET hit_count = hit_count + 1
+                 WHERE cache_key = ?1 RETURNING translated_text",
+            )?;
+            for key in keys {
+                let value = stmt.query_row([key.as_str()], |row| row.get(0)).optional()?;
+                results.push(value);
+            }
+        }
+        tx.commit()?;
+        Ok(results)
+    }
+
     pub fn put_cached(&self, key: &str, translated: &str) -> Result<()> {
-        self.db.lock().map_err(|_| AppError::State)?.execute(
+        let db = self.db.lock().map_err(|_| AppError::State)?;
+        let mut stmt = db.prepare_cached(
             "INSERT INTO translation_cache (cache_key, translated_text) VALUES (?1, ?2)
              ON CONFLICT (cache_key) DO NOTHING",
-            params![key, translated],
         )?;
+        stmt.execute(params![key, translated])?;
+        Ok(())
+    }
+
+    pub fn put_cached_batch(&self, entries: &[(String, String)]) -> Result<()> {
+        if entries.is_empty() {
+            return Ok(());
+        }
+        let mut db = self.db.lock().map_err(|_| AppError::State)?;
+        let tx = db.transaction()?;
+        {
+            let mut stmt = tx.prepare_cached(
+                "INSERT INTO translation_cache (cache_key, translated_text) VALUES (?1, ?2)
+                 ON CONFLICT (cache_key) DO NOTHING",
+            )?;
+            for (key, translated) in entries {
+                stmt.execute(params![key.as_str(), translated.as_str()])?;
+            }
+        }
+        tx.commit()?;
         Ok(())
     }
 

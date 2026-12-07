@@ -98,11 +98,18 @@ pub fn compose_pdf(
     }
 
     let original = original.map(Document::load).transpose()?;
+    if layout_mode == LayoutMode::TranslatedOnly {
+        let mut translated = match translated {
+            Some(path) => Document::load(path)?,
+            None => build_translated_pdf_from_segments(artifact, original)?,
+        };
+        return save_pdf(&mut translated, output_path);
+    }
     let mut translated = match translated {
         Some(path) => Document::load(path)?,
-        None => build_translated_pdf_from_segments(artifact, original.as_ref())?,
+        None => build_translated_pdf_from_segments(artifact, original.clone())?,
     };
-    let Some(original) = original.filter(|_| layout_mode != LayoutMode::TranslatedOnly) else {
+    let Some(original) = original else {
         return save_pdf(&mut translated, output_path);
     };
 
@@ -165,9 +172,10 @@ fn valid_bbox(bbox: Option<[f32; 4]>) -> Option<[f32; 4]> {
 
 fn build_translated_pdf_from_segments(
     artifact: &BilingualDocumentArtifact,
-    original: Option<&Document>,
+    original: Option<Document>,
 ) -> Result<Document> {
     let original_pages: Vec<_> = original
+        .as_ref()
         .map(|pdf| pdf.get_pages().into_values().collect())
         .unwrap_or_default();
     let mut segments_by_page: BTreeMap<usize, Vec<&BilingualSegment>> = BTreeMap::new();
@@ -183,9 +191,17 @@ fn build_translated_pdf_from_segments(
         segments_by_page.entry(segment.page_index).or_default().push(segment);
     }
 
+    let original_sizes: Vec<(f32, f32)> = match original.as_ref() {
+        Some(pdf) => original_pages
+            .iter()
+            .map(|&page| media_size(pdf, page).unwrap_or((595.0, 842.0)))
+            .collect(),
+        None => Vec::new(),
+    };
+
     let mut document = Document::with_version("1.7");
     let imported_orig_pages = match original {
-        Some(orig_doc) if has_any_bbox => Some(import_pages(&mut document, orig_doc.clone())?),
+        Some(orig_doc) if has_any_bbox => Some(import_pages(&mut document, orig_doc)?),
         _ => None,
     };
 
@@ -219,10 +235,7 @@ fn build_translated_pdf_from_segments(
             }
         }
 
-        let (width, height) = match (original, original_pages.get(index)) {
-            (Some(pdf), Some(&page)) => media_size(pdf, page)?,
-            _ => (595.0, 842.0),
-        };
+        let (width, height) = original_sizes.get(index).copied().unwrap_or((595.0, 842.0));
         let text = segs
             .iter()
             .map(|s| s.target_text.as_str())
