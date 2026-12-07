@@ -31,11 +31,13 @@ import {
   cancelLocalLlmDownload,
   deployLocalLlm,
   getAppConfig,
+  isMacPlatform,
   isMobileRuntime,
   saveAppConfig,
   startDocumentTranslation,
   subscribeDocumentEvents,
   subscribeLocalLlmEvents,
+  subscribeMacosMenuEvents,
 } from "@/lib/ipc";
 import type { ActiveDocumentJob } from "@/lib/jobs";
 import {
@@ -112,7 +114,17 @@ export function App() {
   );
   const [config, setConfig] = useState<AppConfig | null>(null);
   const [settingsOpen, setSettingsOpen] = useState(false);
-  const [theme, setTheme] = useState<AppTheme>(() => loadTheme());
+  const [theme, setTheme] = useState<AppTheme>(() => {
+    try {
+      const saved = window.localStorage.getItem("folio-theme-v1");
+      if (!saved && window.matchMedia?.("(prefers-color-scheme: dark)").matches) {
+        return "dark-glass";
+      }
+    } catch {
+      // ignore
+    }
+    return loadTheme();
+  });
   const [appearances, setAppearances] = useState<ThemeAppearanceMap>(() => loadAllAppearances());
   const currentAppearance = appearances[theme];
   const [history, setHistory] = useState<HistoryEntry[]>(() => loadHistory());
@@ -309,7 +321,59 @@ export function App() {
     [theme]
   );
 
-  // Global flagship shortcuts: Ctrl+K Command Palette, Ctrl+, Settings, Ctrl+B Sidebar, Ctrl+/-/0 UI Scale
+  // Tag macOS host for Apple HIG system font stack & native menu bar command bridge
+  useEffect(() => {
+    if (isMacPlatform()) {
+      document.documentElement.setAttribute("data-macos", "true");
+    }
+    let unlisten: (() => void) | undefined;
+    void subscribeMacosMenuEvents((action) => {
+      if (action === "settings") {
+        setSettingsOpen(true);
+      } else if (action === "new-doc" || action === "open-doc") {
+        setTab("documents");
+        setFocusedJobId(null);
+        setDocResetSeq((n) => n + 1);
+      } else if (action === "quick-text") {
+        setTab("text");
+      } else if (action === "toggle-sidebar") {
+        setSidebarCollapsed((v) => !v);
+      } else if (action === "command-palette") {
+        setPaletteOpen((v) => !v);
+      } else if (action === "zoom-in") {
+        setAppearances((prev) => {
+          const cur = prev[theme];
+          return saveThemeAppearance(prev, theme, {
+            ...cur,
+            uiScale: Math.min(120, (cur.uiScale ?? 100) + 5),
+          });
+        });
+      } else if (action === "zoom-out") {
+        setAppearances((prev) => {
+          const cur = prev[theme];
+          return saveThemeAppearance(prev, theme, {
+            ...cur,
+            uiScale: Math.max(85, (cur.uiScale ?? 100) - 5),
+          });
+        });
+      } else if (action === "zoom-reset") {
+        setAppearances((prev) => {
+          const cur = prev[theme];
+          return saveThemeAppearance(prev, theme, { ...cur, uiScale: 100 });
+        });
+      } else if (action === "guide") {
+        setOnboardingOpen(true);
+      }
+    }).then((fn) => {
+      unlisten = fn;
+    });
+    return () => {
+      unlisten?.();
+      document.documentElement.removeAttribute("data-macos");
+    };
+  }, [theme]);
+
+  // Global flagship shortcuts: ⌘/Ctrl+K Command Palette, ⌘/Ctrl+, Settings, ⌘/Ctrl+B Sidebar, ⌘/Ctrl+N New Doc, ⌘/Ctrl+T Text, ⌘/Ctrl+/-/0 Scale
   useEffect(() => {
     function onKeyDown(e: KeyboardEvent) {
       if (!(e.metaKey || e.ctrlKey)) return;
@@ -323,6 +387,14 @@ export function App() {
       } else if (key === "b") {
         e.preventDefault();
         setSidebarCollapsed((v) => !v);
+      } else if (key === "n") {
+        e.preventDefault();
+        setTab("documents");
+        setFocusedJobId(null);
+        setDocResetSeq((n) => n + 1);
+      } else if (key === "t") {
+        e.preventDefault();
+        setTab("text");
       } else if (key === "=" || key === "+") {
         e.preventDefault();
         const cur = currentAppearance.uiScale ?? 100;

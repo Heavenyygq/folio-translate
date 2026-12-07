@@ -14,7 +14,7 @@ import {
 } from "lucide-react";
 import type { DeviceProfile, LocalLlmPresetId } from "@/types/ipc";
 import type { AppTheme } from "@/lib/theme";
-import { detectDeviceProfile, setLocalLlmDir } from "@/lib/ipc";
+import { detectDeviceProfile, isIosRuntime, setLocalLlmDir } from "@/lib/ipc";
 import { markOnboardingSeen } from "@/components/OnboardingModal";
 import { useMobileBackHandler } from "@/mobile/backStack";
 import { FolioSealMark } from "@/mobile/FolioIcons";
@@ -115,7 +115,7 @@ export function MobileOnboardingSheet({
             <FolioSealMark className="h-7 w-7 shrink-0" />
             <div>
               <div className="m3-editorial-title text-[1.05rem] font-semibold">
-                Folio 手机版引导
+                {isIosRuntime() ? "Folio iOS 引导" : "Folio 手机版引导"}
               </div>
               <div className="text-[0.72rem] text-[var(--m3-on-surface-variant)]">
                 第 {step + 1} / 3 步
@@ -151,7 +151,12 @@ export function MobileOnboardingSheet({
                 {[
                   { title: "原版 PDF 渲染与双语对照", desc: "支持论文双栏/图表保留渲染，译后随时切换原版渲染与逐段精读" },
                   { title: "手机轻量化离线模型", desc: "精选 378MB–1.2GB 轻量端侧模型，省电省内存断网直跑" },
-                  { title: "侧滑分层回退 & 大字适配", desc: "全面屏手势友好，支持三档界面字号" },
+                  {
+                    title: isIosRuntime() ? "边缘右滑返回 & 原生文件集成" : "侧滑分层回退 & 大字适配",
+                    desc: isIosRuntime()
+                      ? "遵循 Apple HIG 手势与安全区规范，导出直达系统「文件」App"
+                      : "全面屏手势友好，支持三档界面字号",
+                  },
                 ].map((item) => (
                   <div
                     key={item.title}

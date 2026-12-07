@@ -117,7 +117,7 @@ export function TitleBar({
       <button
         type="button"
         onClick={onOpenCommandPalette}
-        title="打开快捷指令面板 (Ctrl+K)"
+        title={hostChrome === "macos" ? "打开快捷指令面板 (⌘K)" : "打开快捷指令面板 (Ctrl+K)"}
         className="folio-titlebar-cmd mica-surface hidden h-7.5 w-[280px] items-center justify-between gap-2 rounded-full border px-3 text-[12px] text-ink-muted transition-[transform,border-color,color] duration-150 hover:scale-[1.015] hover:border-rule-strong hover:text-ink active:scale-[0.985] md:flex cursor-pointer"
       >
         <span className="inline-flex items-center gap-1.5 truncate">
@@ -125,7 +125,7 @@ export function TitleBar({
           <span className="truncate">搜索历史或执行命令...</span>
         </span>
         <kbd className="rounded bg-linen/90 px-1.5 py-0.5 text-[10.5px] font-semibold text-ink-secondary">
-          Ctrl K
+          {hostChrome === "macos" ? "⌘K" : "Ctrl K"}
         </kbd>
       </button>
 

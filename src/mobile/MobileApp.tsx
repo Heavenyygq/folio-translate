@@ -15,6 +15,7 @@ import {
   cancelLocalLlmDownload,
   deployLocalLlm,
   getAppConfig,
+  isIosRuntime,
   saveAppConfig,
   startDocumentTranslation,
   subscribeDocumentEvents,
@@ -64,10 +65,16 @@ export function MobileApp() {
   const tabStackRef = useRef<MobileTab[]>([]);
   const [docReadingMode, setDocReadingMode] = useState(false);
   const [config, setConfig] = useState<AppConfig | null>(null);
+  const isIos = isIosRuntime();
   const [theme, setTheme] = useState<AppTheme>(() => {
     try {
       const saved = window.localStorage.getItem("folio-theme-v1");
-      if (!saved) return "liquid-glass";
+      if (!saved) {
+        if (window.matchMedia?.("(prefers-color-scheme: dark)").matches) {
+          return "dark-glass";
+        }
+        return "liquid-glass";
+      }
     } catch {
       // ignore
     }
@@ -110,6 +117,9 @@ export function MobileApp() {
     const uninstallBack = installMobileBackBridge();
     const root = document.documentElement;
     root.setAttribute("data-mobile", "true");
+    if (isIos) {
+      root.setAttribute("data-ios", "true");
+    }
     const isAndroid = typeof navigator !== "undefined" && /Android/i.test(navigator.userAgent);
     if (isAndroid) {
       if (!root.style.getPropertyValue("--safe-top")) {
@@ -122,9 +132,10 @@ export function MobileApp() {
     return () => {
       uninstallBack();
       root.removeAttribute("data-mobile");
+      root.removeAttribute("data-ios");
       root.style.removeProperty("--m3-root-font-size");
     };
-  }, []);
+  }, [isIos]);
 
   const navigateTab = useCallback(
     (next: MobileTab) => {
@@ -442,8 +453,61 @@ export function MobileApp() {
         )}
       </main>
 
-      {/* Editorial M3 Navigation Bar with GPU Sliding Pill Indicator (80dp + safe gesture inset) */}
-      {showNavBar && (
+      {/* Platform Navigation Bar: Apple HIG Floating Liquid Glass Tab Bar on iOS vs Material 3 Bar on Android */}
+      {showNavBar && isIos ? (
+        <nav
+          aria-label="底部导航"
+          className="ios-tabbar-wrap m3-safe-bottom pointer-events-none fixed inset-x-0 bottom-0 z-30 flex justify-center px-4 pb-2"
+        >
+          <div className="ios-liquid-tabbar pointer-events-auto relative grid h-[62px] w-full max-w-[400px] grid-cols-4 items-center rounded-full p-1">
+            <div
+              aria-hidden="true"
+              className="m3-nav-pill-track pointer-events-none absolute inset-y-1 left-1 w-[calc(25%-2px)] rounded-full bg-[var(--m3-primary-container)]/85"
+              style={{ transform: `translate3d(${activeTabIdx * 100}%, 0, 0)` }}
+            />
+            {NAV_TABS.map((item) => {
+              const Icon = item.icon;
+              const active = tab === item.id;
+              const badge = item.id === "documents" ? runningJobsCount : 0;
+              return (
+                <button
+                  key={item.id}
+                  type="button"
+                  aria-current={active ? "page" : undefined}
+                  onClick={() => navigateTab(item.id)}
+                  className="m3-press relative z-10 flex h-full min-h-[44px] flex-col items-center justify-center gap-0.5 rounded-full select-none cursor-pointer"
+                >
+                  <span
+                    className={cn(
+                      "relative flex items-center justify-center transition-colors duration-150",
+                      active
+                        ? "text-[var(--m3-primary)]"
+                        : "text-[var(--m3-on-surface-variant)]"
+                    )}
+                  >
+                    <Icon className="h-[20px] w-[20px]" strokeWidth={active ? 2.2 : 1.7} />
+                    {badge > 0 && (
+                      <span className="absolute -top-1.5 -right-2.5 flex h-4 min-w-4 items-center justify-center rounded-full bg-[var(--m3-vermilion)] px-1 text-[10px] font-bold text-white tabular-nums">
+                        {badge}
+                      </span>
+                    )}
+                  </span>
+                  <span
+                    className={cn(
+                      "text-[10.5px] leading-tight transition-colors duration-150",
+                      active
+                        ? "font-semibold text-[var(--m3-primary)]"
+                        : "font-medium text-[var(--m3-on-surface-variant)]"
+                    )}
+                  >
+                    {item.label}
+                  </span>
+                </button>
+              );
+            })}
+          </div>
+        </nav>
+      ) : showNavBar ? (
         <nav
           aria-label="底部导航"
           className="m3-safe-bottom shrink-0 border-t border-[var(--m3-outline-variant)]/50 bg-[var(--m3-surface-container)]"
@@ -499,7 +563,7 @@ export function MobileApp() {
             })}
           </div>
         </nav>
-      )}
+      ) : null}
 
       {/* Compact Floating Background Model Download Capsule */}
       {bgModelDownload && (

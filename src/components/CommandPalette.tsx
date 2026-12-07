@@ -14,6 +14,7 @@ import {
   Settings2,
 } from "lucide-react";
 import type { HistoryEntry } from "@/lib/history";
+import { isMacPlatform } from "@/lib/ipc";
 import { THEME_OPTIONS, type AppTheme } from "@/lib/theme";
 import { cn, formatRelativeTime, getLanguageLabel } from "@/lib/utils";
 import { ProviderIcon } from "@/components/ui/ProviderIcon";
@@ -73,6 +74,9 @@ export function CommandPalette({
     window.setTimeout(() => inputRef.current?.focus(), 10);
   }, [open]);
 
+  const isMac = isMacPlatform();
+  const mod = isMac ? "⌘" : "Ctrl+";
+
   const items = useMemo<CommandAction[]>(() => {
     const base: CommandAction[] = [
       {
@@ -80,7 +84,7 @@ export function CommandPalette({
         group: "快捷操作",
         label: "新建文档翻译",
         subtitle: "上传 PDF、Word、PPT 或 Markdown",
-        shortcut: "N",
+        shortcut: `${mod}N`,
         icon: <Plus className="h-4 w-4 text-lapis" strokeWidth={1.9} />,
         onSelect: () => {
           onNewDocument();
@@ -101,6 +105,7 @@ export function CommandPalette({
         id: "cmd-tab-text",
         group: "快捷操作",
         label: "切换到文本翻译",
+        shortcut: `${mod}T`,
         icon: <Languages className="h-4 w-4 text-verdigris" strokeWidth={1.8} />,
         onSelect: () => {
           onSwitchTab("text");
@@ -111,7 +116,7 @@ export function CommandPalette({
         id: "cmd-settings",
         group: "快捷操作",
         label: "打开设置（AI 连接 / 外观背景 / 引擎）",
-        shortcut: ",",
+        shortcut: `${mod},`,
         icon: <Settings2 className="h-4 w-4 text-ink-secondary" strokeWidth={1.8} />,
         onSelect: () => {
           onOpenSettings();
@@ -133,6 +138,7 @@ export function CommandPalette({
         id: "cmd-sidebar",
         group: "快捷操作",
         label: "展开或收起左侧边栏",
+        shortcut: `${mod}B`,
         icon: <PanelLeft className="h-4 w-4 text-ink-secondary" strokeWidth={1.8} />,
         onSelect: () => {
           onToggleSidebar();
@@ -314,7 +320,7 @@ export function CommandPalette({
         {/* Footer Hint */}
         <div className="flex items-center justify-between border-t border-rule px-4 py-2 text-[11.5px] text-ink-muted">
           <span>↑ ↓ 选择 · Enter 执行</span>
-          <span>Ctrl + K 随时唤起</span>
+          <span>{isMac ? "⌘K 随时唤起" : "Ctrl + K 随时唤起"}</span>
         </div>
       </div>
     </div>

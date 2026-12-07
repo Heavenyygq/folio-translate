@@ -62,7 +62,14 @@ jobs:
         with:
           targets: ${{ matrix.target }}
       - run: npm ci
-      - run: npm run tauri -- build --target ${{ matrix.target }} --bundles app,dmg
+      - run: npm run tauri -- icon src-tauri/icons/icon.png
+      - run: npm run tauri -- build --target ${{ matrix.target }} --bundles app,dmg --config src-tauri/tauri.macos.conf.json
+      - name: Verify macOS app bundle Info.plist
+        run: |
+          app=$(find "src-tauri/target/${{ matrix.target }}/release/bundle/macos" -maxdepth 1 -name '*.app' -print -quit)
+          test -n "$app"
+          /usr/libexec/PlistBuddy -c "Print :LSApplicationCategoryType" "$app/Contents/Info.plist"
+          /usr/libexec/PlistBuddy -c "Print :LSMinimumSystemVersion" "$app/Contents/Info.plist"
       - uses: actions/upload-artifact@v4
         with:
           name: folio-macos-${{ matrix.arch }}-dmg
@@ -146,14 +153,25 @@ jobs:
       - run: npm ci
       - run: npm run tauri -- ios init --ci --skip-targets-install --config src-tauri/tauri.mobile.conf.json
       - run: npm run tauri -- icon src-tauri/icons/icon.png
+      - run: python3 scripts/configure-ios.py
       - run: npm run tauri -- ios build --ci --target aarch64 --no-sign --archive-only --config src-tauri/tauri.mobile.conf.json
-      - name: Package Xcode archive
+      - name: Verify iOS Info.plist and package xcarchive + unsigned IPA
         run: |
           archive=$(find src-tauri/gen/apple -type d -name '*.xcarchive' -print -quit)
           test -n "$archive"
+          app=$(find "$archive/Products/Applications" -maxdepth 1 -name '*.app' -print -quit)
+          test -n "$app"
+          /usr/libexec/PlistBuddy -c "Print :NSCameraUsageDescription" "$app/Info.plist"
+          /usr/libexec/PlistBuddy -c "Print :UIFileSharingEnabled" "$app/Info.plist"
+          /usr/libexec/PlistBuddy -c "Print :NSAppTransportSecurity:NSAllowsLocalNetworking" "$app/Info.plist"
+          mkdir -p dist-ios/Payload
+          cp -R "$app" dist-ios/Payload/
+          (cd dist-ios && zip -r -y ../Folio-Translate-iOS-arm64-unsigned.ipa Payload)
           tar -czf folio-ios-arm64.xcarchive.tar.gz -C "$(dirname "$archive")" "$(basename "$archive")"
       - uses: actions/upload-artifact@v4
         with:
           name: folio-ios-arm64-xcarchive
-          path: folio-ios-arm64.xcarchive.tar.gz
+          path: |
+            folio-ios-arm64.xcarchive.tar.gz
+            Folio-Translate-iOS-arm64-unsigned.ipa
           if-no-files-found: error

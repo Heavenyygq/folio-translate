@@ -2,6 +2,7 @@ import { invoke } from "@tauri-apps/api/core";
 import { listen, type UnlistenFn } from "@tauri-apps/api/event";
 import { open, save } from "@tauri-apps/plugin-dialog";
 import { readFile } from "@tauri-apps/plugin-fs";
+import { openPath } from "@tauri-apps/plugin-opener";
 import type {
   AppConfig,
   BilingualDocumentArtifact,
@@ -36,13 +37,27 @@ export function isTauriRuntime(): boolean {
   return typeof window !== "undefined" && "__TAURI_INTERNALS__" in window;
 }
 
-export function isMobileRuntime(): boolean {
+export function isIosRuntime(): boolean {
   if (typeof navigator === "undefined") return false;
   const ua = navigator.userAgent || "";
   return (
-    /Android|iPhone|iPad|iPod/i.test(ua) ||
+    /iPhone|iPad|iPod/i.test(ua) ||
     (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1)
   );
+}
+
+export function isMacPlatform(): boolean {
+  if (typeof navigator === "undefined") return false;
+  if (isIosRuntime()) return false;
+  const ua = navigator.userAgent || "";
+  const plat = navigator.platform || "";
+  return /Mac/i.test(plat) || /Macintosh/i.test(ua);
+}
+
+export function isMobileRuntime(): boolean {
+  if (typeof navigator === "undefined") return false;
+  const ua = navigator.userAgent || "";
+  return /Android/i.test(ua) || isIosRuntime();
 }
 
 // ---------- Demo fallback state (used only when previewing outside Tauri webview) ----------
@@ -774,6 +789,24 @@ export async function exportComposedDocument(
     destinationPath,
   };
   return invoke<ExportResult>("export_composed_document", { req });
+}
+
+export async function openExportedFile(path: string): Promise<boolean> {
+  if (!isTauriRuntime() || !path) return false;
+  try {
+    await openPath(path);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+export async function subscribeMacosMenuEvents(
+  onAction: (action: string) => void
+): Promise<() => void> {
+  if (!isTauriRuntime()) return () => {};
+  const unlisten = await listen<string>("macos:menu", (e) => onAction(e.payload));
+  return () => unlisten();
 }
 
 export async function readBinaryFile(path: string): Promise<Uint8Array> {

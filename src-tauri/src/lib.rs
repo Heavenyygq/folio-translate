@@ -12,6 +12,8 @@ mod rate_limiter;
 use std::{collections::HashMap, sync::{Arc, Mutex}};
 
 use tauri::Manager;
+#[cfg(target_os = "macos")]
+use tauri::Emitter;
 use tokio::sync::RwLock;
 
 use crate::{
@@ -46,7 +48,38 @@ pub fn run() {
                 cancel_tokens: Mutex::new(HashMap::new()),
                 local_llm: local_llm::LocalLlm::default(),
             });
+
+            #[cfg(target_os = "macos")]
+            {
+                setup_macos_native_chrome(app)?;
+            }
+
             Ok(())
+        })
+        .on_menu_event(|app, event| {
+            #[cfg(target_os = "macos")]
+            {
+                let id = event.id().as_ref();
+                if matches!(
+                    id,
+                    "settings"
+                        | "new-doc"
+                        | "open-doc"
+                        | "quick-text"
+                        | "toggle-sidebar"
+                        | "command-palette"
+                        | "zoom-in"
+                        | "zoom-out"
+                        | "zoom-reset"
+                        | "guide"
+                ) {
+                    let _ = app.emit("macos:menu", id);
+                }
+            }
+            #[cfg(not(target_os = "macos"))]
+            {
+                let _ = (app, event);
+            }
         })
         .invoke_handler(tauri::generate_handler![
             commands::get_app_config,
@@ -87,6 +120,128 @@ pub fn run() {
                 app.state::<AppState>().local_llm.shutdown();
             }
         });
+}
+
+#[cfg(target_os = "macos")]
+fn setup_macos_native_chrome(app: &mut tauri::App) -> tauri::Result<()> {
+    use tauri::menu::{MenuBuilder, MenuItemBuilder, PredefinedMenuItem, SubmenuBuilder};
+    use tauri::window::{Effect, EffectState, EffectsBuilder};
+
+    let app_menu = SubmenuBuilder::new(app, "Folio Translate")
+        .about(None)
+        .separator()
+        .item(
+            &MenuItemBuilder::with_id("settings", "设置…")
+                .accelerator("CmdOrCtrl+,")
+                .build(app)?,
+        )
+        .separator()
+        .services()
+        .separator()
+        .hide()
+        .hide_others()
+        .show_all()
+        .separator()
+        .quit()
+        .build()?;
+
+    let file_menu = SubmenuBuilder::new(app, "文件")
+        .item(
+            &MenuItemBuilder::with_id("new-doc", "新建文档翻译")
+                .accelerator("CmdOrCtrl+N")
+                .build(app)?,
+        )
+        .item(
+            &MenuItemBuilder::with_id("open-doc", "打开文档…")
+                .accelerator("CmdOrCtrl+O")
+                .build(app)?,
+        )
+        .item(
+            &MenuItemBuilder::with_id("quick-text", "文本快译")
+                .accelerator("CmdOrCtrl+T")
+                .build(app)?,
+        )
+        .separator()
+        .close_window()
+        .build()?;
+
+    let edit_menu = SubmenuBuilder::new(app, "编辑")
+        .undo()
+        .redo()
+        .separator()
+        .cut()
+        .copy()
+        .paste()
+        .select_all()
+        .build()?;
+
+    let view_menu = SubmenuBuilder::new(app, "视图")
+        .item(
+            &MenuItemBuilder::with_id("toggle-sidebar", "切换侧边栏")
+                .accelerator("CmdOrCtrl+B")
+                .build(app)?,
+        )
+        .item(
+            &MenuItemBuilder::with_id("command-palette", "快捷指令面板…")
+                .accelerator("CmdOrCtrl+K")
+                .build(app)?,
+        )
+        .separator()
+        .item(
+            &MenuItemBuilder::with_id("zoom-in", "放大界面")
+                .accelerator("CmdOrCtrl+=")
+                .build(app)?,
+        )
+        .item(
+            &MenuItemBuilder::with_id("zoom-out", "缩小界面")
+                .accelerator("CmdOrCtrl+-")
+                .build(app)?,
+        )
+        .item(
+            &MenuItemBuilder::with_id("zoom-reset", "实际大小")
+                .accelerator("CmdOrCtrl+0")
+                .build(app)?,
+        )
+        .separator()
+        .fullscreen()
+        .build()?;
+
+    let window_menu = SubmenuBuilder::new(app, "窗口")
+        .minimize()
+        .item(&PredefinedMenuItem::maximize(app, Some("缩放"))?)
+        .separator()
+        .close_window()
+        .build()?;
+
+    let help_menu = SubmenuBuilder::new(app, "帮助")
+        .item(
+            &MenuItemBuilder::with_id("guide", "Folio Translate 使用引导")
+                .accelerator("CmdOrCtrl+?")
+                .build(app)?,
+        )
+        .build()?;
+
+    let menu = MenuBuilder::new(app)
+        .items(&[
+            &app_menu,
+            &file_menu,
+            &edit_menu,
+            &view_menu,
+            &window_menu,
+            &help_menu,
+        ])
+        .build()?;
+    app.set_menu(menu)?;
+
+    if let Some(window) = app.get_webview_window("main") {
+        let effects = EffectsBuilder::new()
+            .effect(Effect::Sidebar)
+            .state(EffectState::FollowsWindowActiveState)
+            .build();
+        let _ = window.set_effects(Some(effects));
+    }
+
+    Ok(())
 }
 
 #[cfg(test)]

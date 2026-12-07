@@ -1,27 +1,46 @@
 {
   "$schema": "https://schema.tauri.app/config/2",
   "app": {
+    "macOSPrivateApi": false,
     "windows": [
       {
         "title": "Folio Translate",
         "width": 1320,
         "height": 860,
-        "minWidth": 980,
+        "minWidth": 960,
         "minHeight": 640,
         "resizable": true,
         "center": true,
         "decorations": true,
         "shadow": true,
         "titleBarStyle": "Overlay",
-        "hiddenTitle": true
+        "hiddenTitle": true,
+        "acceptFirstMouse": true
       }
     ]
   },
   "bundle": {
     "targets": ["dmg", "app"],
     "resources": [],
+    "category": "Productivity",
+    "shortDescription": "Layout-preserving bilingual document translator for macOS",
     "macOS": {
-      "minimumSystemVersion": "13.0"
+      "minimumSystemVersion": "13.0",
+      "infoPlist": "Info.macos.plist",
+      "dmg": {
+        "windowSize": {
+          "width": 660,
+          "height": 400
+        },
+        "appPosition": {
+          "x": 180,
+          "y": 190
+        },
+        "applicationFolderPosition": {
+          "x": 480,
+          "y": 190
+        }
+      }
     }
   }
 }

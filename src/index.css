@@ -1169,6 +1169,22 @@
   display: none;
 }
 
+/* macOS HIG System Typography & High-Contrast Accessibility Fallback */
+:root[data-macos="true"] {
+  --font-sans: -apple-system, BlinkMacSystemFont, "SF Pro Text", "PingFang SC", "Helvetica Neue", sans-serif;
+}
+
+@media (prefers-contrast: more) {
+  .acrylic-rail,
+  .mica-surface,
+  .acrylic-modal {
+    backdrop-filter: none !important;
+    -webkit-backdrop-filter: none !important;
+    background: var(--color-sheet) !important;
+    border-color: var(--color-rule-strong) !important;
+  }
+}
+
 /* Strip native Windows/Chromium select chevron cleanly so custom Lucide icon never doubles */
 select.folio-select {
   appearance: none !important;

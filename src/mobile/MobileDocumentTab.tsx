@@ -33,7 +33,9 @@ import {
   exportComposedDocument,
   getDocumentArtifact,
   inspectDocument,
+  isIosRuntime,
   isTauriRuntime,
+  openExportedFile,
   pickDocumentFile,
   pickImageFile,
 } from "@/lib/ipc";
@@ -335,7 +337,16 @@ export function MobileDocumentTab({
     try {
       const res = await exportComposedDocument(artifact, layoutMode, order);
       if (res) {
-        onToast(`已导出（${formatBytes(res.byteSize)}）`);
+        if (isIosRuntime() && res.destinationPath) {
+          const opened = await openExportedFile(res.destinationPath);
+          onToast(
+            opened
+              ? `已导出到「文件」App（${formatBytes(res.byteSize)}）`
+              : `已保存到「文件 · Folio Translate」（${formatBytes(res.byteSize)}）`
+          );
+        } else {
+          onToast(`已导出（${formatBytes(res.byteSize)}）`);
+        }
       }
     } catch (err) {
       setError(err instanceof Error ? err.message : String(err));

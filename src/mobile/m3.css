@@ -298,3 +298,61 @@
   box-shadow: 0 1px 3px rgba(23, 22, 20, 0.04) !important;
   backdrop-filter: none !important;
 }
+
+/* ==================== APPLE HIG iOS / iPadOS NATIVE LAYER ==================== */
+:root[data-ios="true"] {
+  font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", "SF Pro Display", "PingFang SC", sans-serif;
+  -webkit-tap-highlight-color: transparent;
+}
+
+:root[data-ios="true"] .m3-editorial-title {
+  font-family: ui-serif, "New York", "Songti SC", "Noto Serif SC", Georgia, serif;
+}
+
+:root[data-ios="true"] .m3-safe-top {
+  padding-top: env(safe-area-inset-top, 0px);
+  padding-left: env(safe-area-inset-left, 0px);
+  padding-right: env(safe-area-inset-right, 0px);
+}
+
+:root[data-ios="true"] .m3-safe-bottom {
+  padding-bottom: max(10px, env(safe-area-inset-bottom, 0px));
+  padding-left: env(safe-area-inset-left, 0px);
+  padding-right: env(safe-area-inset-right, 0px);
+}
+
+/* iOS Liquid Glass Floating Tab Bar (Apple HIG: Tab bars › Phone (iOS) + Liquid Glass) */
+.ios-liquid-tabbar {
+  background: color-mix(in srgb, var(--m3-surface-container-lowest) 76%, transparent);
+  backdrop-filter: blur(28px) saturate(165%);
+  -webkit-backdrop-filter: blur(28px) saturate(165%);
+  border: 1px solid color-mix(in srgb, var(--m3-outline-variant) 62%, rgba(255, 255, 255, 0.45));
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.42),
+    0 8px 28px -6px rgba(15, 16, 22, 0.18),
+    0 2px 6px rgba(15, 16, 22, 0.08);
+}
+
+:root[data-ios="true"][data-theme="dark-glass"] .ios-liquid-tabbar {
+  background: color-mix(in srgb, #1c1c22 76%, transparent);
+  border-color: rgba(255, 255, 255, 0.14);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.12),
+    0 12px 32px -6px rgba(0, 0, 0, 0.55);
+}
+
+/* Reserve space above floating iOS tab bar so scroll content never clips beneath it */
+:root[data-ios="true"] main .overflow-y-auto {
+  overscroll-behavior: contain;
+  -webkit-overflow-scrolling: touch;
+  padding-bottom: calc(96px + env(safe-area-inset-bottom, 0px));
+}
+
+@media (prefers-reduced-transparency: reduce), (prefers-contrast: more) {
+  .ios-liquid-tabbar {
+    backdrop-filter: none !important;
+    -webkit-backdrop-filter: none !important;
+    background: var(--m3-surface-container-lowest) !important;
+    border-color: var(--m3-outline) !important;
+  }
+}

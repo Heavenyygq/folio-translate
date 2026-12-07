@@ -1504,6 +1504,7 @@ dependencies = [
  "image",
  "jsonwebtoken",
  "keyring",
+ "libc",
  "lopdf",
  "percent-encoding",
  "pulldown-cmark",

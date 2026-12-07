@@ -43,6 +43,7 @@ import {
   getCacheStats,
   getLocalLlmStatus,
   getStorageOverview,
+  isIosRuntime,
   pickLocalGgufFile,
   saveAppConfig,
   setLocalLlmDir,
@@ -152,9 +153,16 @@ export function MobileSettingsTab({
   const [cacheStats, setCacheStats] = useState<CacheStats | null>(null);
   const [clearingCache, setClearingCache] = useState(false);
 
-  // Built-in On-Device Local LLM state (ARM64 native llama.cpp + candle fallback)
+  const onIos = isIosRuntime();
+  // Built-in On-Device Local LLM state (ARM64 native llama.cpp on Android + App Store compliant Candle on iOS)
   const [localStatus, setLocalStatus] = useState<LocalLlmStatus | null>(null);
-  const [selectedLocalPreset, setSelectedLocalPreset] = useState<LocalLlmPresetId>("qwen3.5-0.8b");
+  const visibleLocalModels =
+    onIos || localStatus?.nativeEngine === false
+      ? MOBILE_LOCAL_MODELS.filter((m) => m.id === "qwen3-0.6b" || m.id === "qwen3-1.7b")
+      : MOBILE_LOCAL_MODELS;
+  const [selectedLocalPreset, setSelectedLocalPreset] = useState<LocalLlmPresetId>(
+    onIos ? "qwen3-0.6b" : "qwen3.5-0.8b"
+  );
   const [localProgress, setLocalProgress] = useState<LocalLlmProgressEvent | null>(null);
   const [localBusy, setLocalBusy] = useState(false);
   const [localError, setLocalError] = useState<string | null>(null);
@@ -519,9 +527,11 @@ export function MobileSettingsTab({
                       <div className="text-[0.72rem] text-[var(--m3-on-surface-variant)]">
                         {localStatus?.running
                           ? `运行中 · ${localStatus.activeModelId ?? selectedLocalPreset}`
-                          : localStatus?.nativeEngine !== false
-                            ? "内置 ARM64 llama.cpp · 精简 0.6B–2B 省内存直跑"
-                            : "内置端侧引擎 · 轻量小模型断网可用"}
+                          : onIos
+                            ? "iOS 沙盒合规进程内推理 · 断网可用"
+                            : localStatus?.nativeEngine !== false
+                              ? "内置 ARM64 llama.cpp · 精简 0.6B–2B 省内存直跑"
+                              : "内置端侧引擎 · 轻量小模型断网可用"}
                       </div>
                   </div>
                 </div>
@@ -537,7 +547,7 @@ export function MobileSettingsTab({
               </div>
 
               <div className="space-y-2">
-                {MOBILE_LOCAL_MODELS.map((m) => {
+                {visibleLocalModels.map((m) => {
                   const active = selectedLocalPreset === m.id;
                   const isCached = localStatus?.cachedModels?.includes(m.id) ?? false;
                   const isRunningThis = localStatus?.running && localStatus.activeModelId === m.id;

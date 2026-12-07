@@ -270,27 +270,23 @@ pub fn read_disk_space(path: &Path) -> (u64, u64) {
 
 #[cfg(unix)]
 pub fn read_disk_space(path: &Path) -> (u64, u64) {
-    use std::process::Command;
+    use std::ffi::CString;
+    use std::os::unix::ffi::OsStrExt;
     let probe = nearest_existing_ancestor(path);
-    if let Ok(output) = Command::new("df").arg("-k").arg(&probe).output() {
-        if output.status.success() {
-            let stdout = String::from_utf8_lossy(&output.stdout);
-            if let Some(line) = stdout.lines().nth(1) {
-                let cols: Vec<&str> = line.split_whitespace().collect();
-                // Standard df -k: Filesystem 1K-blocks Used Available Use% Mounted
-                if cols.len() >= 4 {
-                    let total_kb = cols[cols.len().saturating_sub(5)].parse::<u64>()
-                        .or_else(|_| cols[1].parse::<u64>())
-                        .unwrap_or(0);
-                    let avail_kb = cols[cols.len().saturating_sub(3)].parse::<u64>()
-                        .or_else(|_| cols[3].parse::<u64>())
-                        .unwrap_or(0);
-                    if total_kb > 0 || avail_kb > 0 {
-                        return (avail_kb.saturating_mul(1024), total_kb.saturating_mul(1024));
-                    }
-                }
-            }
-        }
+    let Ok(c_path) = CString::new(probe.as_os_str().as_bytes()) else {
+        return (0, 0);
+    };
+    let mut stat: libc::statvfs = unsafe { std::mem::zeroed() };
+    let rc = unsafe { libc::statvfs(c_path.as_ptr(), &mut stat) };
+    if rc == 0 {
+        let frag = if stat.f_frsize > 0 {
+            stat.f_frsize as u64
+        } else {
+            stat.f_bsize as u64
+        };
+        let avail = (stat.f_bavail as u64).saturating_mul(frag);
+        let total = (stat.f_blocks as u64).saturating_mul(frag);
+        return (avail, total);
     }
     (0, 0)
 }
